@@ -111,6 +111,11 @@ function verCol(path) {
   return S.docs[k];
 }
 function reiniciarUI() { Object.assign(S.ui, { q: '', filtro: 'todos', filtroInd: null, dia: null, abierto: null, indSuc: null, marcasAb: null, pub: null }); }
+function reintentarErrores() {
+  const ks = Object.keys(S.errs); if (!ks.length) return;
+  ks.forEach(k => { const u = subs.get(k); if (u) { try { u(); } catch (_) { } subs.delete(k); } delete S.errs[k]; delete S.docs[k]; });
+  pintar();
+}
 function soltarTodo() { subs.forEach(u => { try { u(); } catch (_) { } }); subs.clear(); S.docs = {}; S.meta = {}; S.errs = {}; }
 
 /* ============================ dibujo ============================ */
@@ -197,8 +202,9 @@ function marco(r, sc, avance, admin) {
       : `<span class="pto"></span><span>${avance ? `Datos al <b>${fDM(avance.fecha)}</b> · ${esc(mesNombre(avance.mes))}` : 'Conectado'}</span>`);
   banda += `<div class="banda">${estado}</div>`;
   const tabs = nav ? `<nav class="nav">${nav.map(([id, ic, tx]) => `<button class="${sc.tab === id ? 'on' : ''}" data-a="tab" data-t="${id}"><span class="ic">${ic}</span>${tx}</button>`).join('')}</nav>` : '';
-  return `<header class="top">${atras ? `<button class="ib" data-a="atras" aria-label="Volver">←</button>` : ''}
+  return `<header class="top">${atras ? `<button class="ib" data-a="atras" aria-label="Volver">←</button>` : `<img class="tlogo" src="icons/logo-action-blanco.png" alt="ACTION SAS">`}
     <div class="tit"><h1>${esc(r.titulo)}</h1>${r.sub ? `<div class="sub">${esc(r.sub)}</div>` : ''}</div>
+    <img class="tcoca" src="icons/logo-coca-blanco.png" alt="Coca-Cola">
     <button class="ib" data-a="menu" aria-label="Menú">☰</button></header>${banda}<main>${r.cuerpo}</main>${tabs}`;
 }
 
@@ -206,7 +212,7 @@ function marco(r, sc, avance, admin) {
 function vistaAcceso() {
   const L = S.ui.login, reg = L.modo === 'crear';
   return `<div class="acceso">
-    <img class="logo" src="icons/icon-192.png" alt="">
+    <div class="marcas"><img class="m-action" src="icons/logo-action.png" alt="ACTION SAS"><img class="m-coca" src="icons/logo-coca.png" alt="Coca-Cola"></div>
     <h1>Coberturas</h1>
     <p class="muted" style="margin:0 0 18px">ACTION S.A.S. · ${reg ? 'Creá tu cuenta con tu mail.' : 'Entrá con el mail y la clave que te pasaron.'}</p>
     ${reg ? `<label class="lb" for="lnom">Nombre y apellido</label><input class="tx" id="lnom" data-in="login.nombre" value="${esc(L.nombre)}" autocomplete="name">` : ''}
@@ -227,7 +233,7 @@ function vistaPendiente(perfil) {
     let nom = ''; try { nom = localStorage.getItem('cob_nombre') || ''; } catch (_) { }
     api.guardar('solicitudes/' + S.user.uid, { email: S.user.email, nombre: nom, t: AHORA }, true).catch(() => { });
   }
-  return `<div class="acceso"><img class="logo" src="icons/icon-192.png" alt="">
+  return `<div class="acceso"><div class="marcas"><img class="m-action" src="icons/logo-action.png" alt="ACTION SAS"><img class="m-coca" src="icons/logo-coca.png" alt="Coca-Cola"></div>
     <h1>${perfil && !perfil.activo ? 'Acceso pausado' : 'Falta que te habiliten'}</h1>
     <p class="muted">${perfil && !perfil.activo ? 'Administración pausó el acceso de esta cuenta.' : 'Tu cuenta <b>' + esc(S.user.email) + '</b> todavía no está habilitada. Ya le llegó el pedido a administración: apenas te habiliten, esta pantalla cambia sola.'}</p>
     <button class="btn sec blk" style="margin-top:16px" data-a="salir">Salir</button></div>`;
@@ -719,7 +725,7 @@ const ACC = {
       ops.push({ path: 'admin/indice', data: { fecha: d.fecha, mes: d.mes, sucursales: d.sucursales.map(s => ({ id: s.id, nombre: s.nombre, corto: s.corto, zona: !!s.zona })), vendedores: d.vendedores.map(v => ({ id: v.id, nombre: v.nombre, sucursal: v.sucursal, sucursalNombre: v.sucursalNombre })), historial: hist } });
       ops.push({ path: 'publico/avance', data: { fecha: d.fecha, mes: d.mes, generado: d.generado || '', archivo: d.archivo || '', objetivos: d.objetivos || '', t: AHORA } });
       await api.lote(ops);
-      S.ui.pub = null; toast('¡Publicado! Ya lo ven todos.');
+      S.ui.pub = null; reintentarErrores(); toast('¡Publicado! Ya lo ven todos.');
     } catch (e) { P.busy = false; P.err = 'No se pudo publicar: ' + msgErr(e); }
     pintar();
   },
@@ -820,11 +826,12 @@ function eventos() {
     if (e.key === 'Enter' && e.target.closest && e.target.closest('.acceso')) { const b = $('.acceso .btn'); if (b) b.click(); }
   });
   window.addEventListener('popstate', () => { if (ignorarPop) { ignorarPop = false; return; } if (hoja) { cerrarHoja(true); return; } if (S.pila.length) { S.pila.pop(); S.ui.abierto = null; pintar(); } });
-  window.addEventListener('online', () => { S.online = true; pintar(); });
+  window.addEventListener('online', () => { S.online = true; reintentarErrores(); pintar(); });
+  setInterval(() => { if (document.visibilityState === 'visible' && Object.keys(S.errs).length) reintentarErrores(); }, 30000);
   window.addEventListener('offline', () => { S.online = false; pintar(); });
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.instalar = e; });
   // al volver a la app al otro día, refresca "hoy"
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pintar(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { reintentarErrores(); pintar(); } });
 }
 (async () => {
   for (const id of ['capa', 'toasts']) if (!document.getElementById(id)) { const d = document.createElement('div'); d.id = id; document.body.appendChild(d); }

@@ -39,6 +39,9 @@ button{cursor:pointer}
 .top .tit{flex:1;min-width:0}
 .top .ib{background:rgba(255,255,255,.16);border:0;color:#fff;width:38px;height:38px;border-radius:12px;font-size:18px;display:grid;place-items:center;flex:none}
 .top .ib:active{background:rgba(255,255,255,.3)}
+.top .tlogo{height:36px;width:auto;flex:none;display:block}
+.top .tcoca{height:22px;width:auto;flex:none;display:block;margin-right:2px}
+@media (max-width:350px){.top .tcoca{display:none}}
 .banda{display:flex;gap:8px;align-items:center;padding:8px 14px;font-size:12.5px;background:var(--card);border-bottom:1px solid var(--linea);color:var(--gris)}
 .banda b{color:var(--tinta)}
 .banda.prueba{background:#2B2F6B;color:#E6E8FF;border:0}
@@ -142,7 +145,9 @@ label.lb{display:block;font-size:13px;font-weight:600;color:var(--gris);margin:1
 .toast{position:fixed;left:50%;bottom:calc(var(--nav) + env(safe-area-inset-bottom) + 14px);transform:translateX(-50%);background:var(--tinta);color:var(--card);padding:10px 16px;border-radius:12px;font-size:14px;z-index:60;max-width:92vw;box-shadow:0 6px 20px rgba(0,0,0,.25);animation:fd .2s}
 /* acceso */
 .acceso{min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:28px 22px calc(28px + env(safe-area-inset-bottom));max-width:420px;margin:0 auto}
-.acceso .logo{width:72px;height:72px;border-radius:18px;margin-bottom:16px}
+.acceso .marcas{display:flex;align-items:center;gap:14px;margin-bottom:18px}
+.acceso .m-action{width:72px;height:72px;border-radius:18px;object-fit:cover;display:block}
+.acceso .m-coca{height:46px;width:auto;border-radius:10px;display:block}
 .acceso h1{font-size:26px;margin:0 0 4px;letter-spacing:-.3px}
 .err{background:var(--malbg);color:var(--mal);border-radius:12px;padding:10px 12px;font-size:14px;margin-top:12px}
 .okm{background:var(--okbg);color:var(--ok);border-radius:12px;padding:10px 12px;font-size:14px;margin-top:12px}

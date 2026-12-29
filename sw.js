@@ -1,8 +1,9 @@
 // Service worker de Coberturas ACTION: la app abre aunque no haya señal.
 // Primero intenta traer la versión nueva (así cada cambio llega solo) y si no hay red usa la guardada.
-const CACHE = 'coberturas-v1';
+const CACHE = 'coberturas-v2';
 const BASE = ['./', './index.html', './app.js', './config.js', './fb.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-64.png'];
+  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-64.png',
+  './icons/logo-action.png', './icons/logo-coca.png', './icons/logo-action-blanco.png', './icons/logo-coca-blanco.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(BASE)).catch(() => {}));
   self.skipWaiting();
