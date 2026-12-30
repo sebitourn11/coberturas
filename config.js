@@ -10,4 +10,4 @@ export const firebaseConfig = {
 };
 // Mail del administrador (Sebastián): ve todo y es el único que publica y habilita usuarios.
 export const ADMIN_EMAIL = "sebitourn@gmail.com";
-export const VERSION_APP = "1.2";
+export const VERSION_APP = "1.3";

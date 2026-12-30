@@ -225,7 +225,7 @@ function marco(r, sc, avance, admin) {
   const estado = !S.online ? `<span class="pto off"></span><span>Sin señal: lo que marques se guarda y se envía solo cuando vuelva.</span>`
     : (pendientes ? `<span class="pto off"></span><span>Enviando marcas…</span>`
       : `<span class="pto"></span><span>${avance ? `Datos al <b>${fDM(avance.fecha)}</b> · ${esc(mesNombre(avance.mes))}` : 'Conectado'}</span>`);
-  banda += `<div class="banda">${estado}</div>`;
+  banda += `<div class="banda">${estado}${avance ? '<button class="bpdf" data-a="pdfMenu">📄 PDF</button>' : ''}</div>`;
   const tabs = nav ? `<nav class="nav">${nav.map(([id, ic, tx]) => `<button class="${sc.tab === id ? 'on' : ''}" data-a="tab" data-t="${id}"><span class="ic">${ic}</span>${tx}</button>`).join('')}</nav>` : '';
   return `<header class="top">${atras ? `<button class="ib" data-a="atras" aria-label="Volver">←</button>` : `<img class="tlogo" src="icons/logo-action-blanco.png" alt="ACTION SAS">`}
     <div class="tit"><h1>${esc(r.titulo)}</h1>${r.sub ? `<div class="sub">${esc(r.sub)}</div>` : ''}</div>
@@ -664,6 +664,7 @@ function hojaMenu() {
     ${admin && S.verComo ? `<button class="op" data-a="salirVerComo"><span class="ic">↩️</span>Volver a administración</button>` : ''}
     ${admin && S.verComo && S.verComo.tipo === 'vend' ? `<button class="op" data-a="borrarPrueba"><span class="ic">🧹</span>Borrar mis marcas de prueba</button>` : ''}
     ${standalone ? '' : `<button class="op" data-a="instalar"><span class="ic">📲</span>Instalar la app en este celular</button>`}
+    ${S.docs['publico/avance'] ? `<button class="op" data-a="pdfMenu"><span class="ic">📄</span>Descargar o compartir PDF</button>` : ''}
     <button class="op" data-a="guia"><span class="ic">❓</span>Cómo se usa la app</button>
     <button class="op" data-a="recargar"><span class="ic">🔄</span>Actualizar</button>
     <button class="op" data-a="miClave"><span class="ic">🔑</span>Cambiar mi clave</button>
@@ -687,19 +688,70 @@ function hojaVerComo() {
   });
   return h;
 }
+/* ============================ PDF ============================ */
+function pdfOp(ic, t, d, tipo, que, id, dia) {
+  return `<button class="op" data-a="pdfHacer" data-t="${tipo}" data-q="${que}" data-i="${esc(id)}" ${dia != null ? `data-d="${dia}"` : ''}><span class="ic">${ic}</span><span><b>${esc(t)}</b><br><span class="small muted">${esc(d)}</span></span></button>`;
+}
+function hojaPdf() {
+  const P = S.pdf || {}, sc = pantallaActual();
+  if (P.estado === 'armando') return `<h2>📄 Armando el PDF…</h2>${`<div class="vacio"><div class="rueda"></div>${esc(P.nombre || '')}</div>`}`;
+  if (P.estado === 'listo') {
+    const comp = navigator.canShare && (() => { try { return navigator.canShare({ files: [P.file] }); } catch (_) { return false; } })();
+    return `<h2>✅ Tu PDF está listo</h2><div class="mensaje">📄 ${esc(P.nombre)}<div class="small muted">${P.file.size > 1048576 ? (P.file.size / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.ceil(P.file.size / 1024) + ' KB'}</div></div>
+      ${comp ? `<button class="btn blk" style="margin-top:12px;background:#1B8A48" data-a="pdfCompartir">📤 Mandar por WhatsApp o compartir</button>` : ''}
+      <a class="btn blk ${comp ? 'sec' : ''}" style="margin-top:8px;text-align:center;text-decoration:none" href="${P.url}" download="${esc(P.nombre)}">⬇️ Descargar</a>
+      <button class="btn sec blk" style="margin-top:8px" data-a="pdfMenu">Hacer otro PDF</button><button class="btn sec blk" style="margin-top:8px" data-a="cerrarHoja">Cerrar</button>`;
+  }
+  let h = `<h2>📄 ¿Qué PDF querés?</h2>${P.err ? `<div class="err" style="margin:0 0 10px">${esc(P.err)}</div>` : ''}`;
+  if (sc.tipo === 'vend') {
+    const V = S.docs['vendedores/' + sc.id], mio = sc.modo !== 'lectura';
+    h += pdfOp('🏆', mio ? 'Mi avance' : 'Su avance', 'Todos los indicadores: objetivo, cuánto falta y premio', 'vend', 'avance', sc.id);
+    h += pdfOp('📋', mio ? 'Mi matriz completa' : 'Su matriz completa', 'Todos los clientes por ruta, con lo que le falta a cada uno', 'vend', 'matriz', sc.id);
+    const dias = [...new Set((V && V.grupos || []).flatMap(g => g.cod ? g.dias || [] : []))].sort();
+    if (dias.length) h += `<h3>📅 Matriz de un solo día</h3><div class="chips" style="flex-wrap:wrap">${dias.map(d => `<button class="chip" data-a="pdfHacer" data-t="vend" data-q="matriz" data-i="${esc(sc.id)}" data-d="${d}">${d === diaHoy() ? 'Hoy · ' : ''}${DIAS[d][1]}</button>`).join('')}</div>`;
+  } else {
+    const ids = sc.tipo === 'suc' ? (sc.lista && sc.lista.length ? sc.lista : [sc.id]) : ((S.docs['admin/indice'] || {}).sucursales || []).map(s => s.id);
+    ids.forEach(id => {
+      h += `<h3>${String(id).startsWith('zn_') ? '🆕' : '🏢'} ${esc(nombreZona(id, sc.lista))}</h3>`;
+      h += pdfOp('🏆', 'Avance', 'El total y una hoja por vendedor', 'suc', 'avance', id);
+      h += pdfOp('📋', 'Matriz de todos los vendedores', 'Los clientes de cada uno por ruta', 'suc', 'matriz', id);
+    });
+    h += `<p class="small muted">👆 Para el PDF de un solo vendedor, entrá al vendedor y tocá 📄 PDF.</p>`;
+  }
+  return h + `<button class="btn sec blk" style="margin-top:12px" data-a="cerrarHoja">Cancelar</button>`;
+}
+async function armarPdf(d) {
+  const avance = S.docs['publico/avance'], dia = d.d != null ? +d.d : null;
+  const PDF = await import('./pdf.js');
+  let suc = null, vends, sucId;
+  if (d.t === 'suc') {
+    suc = await api.leer('sucursales/' + d.i); if (!suc) throw new Error('esa sucursal no está en el último avance');
+    vends = await Promise.all(suc.vendedores.map(v => api.leer('vendedores/' + v.id))); sucId = d.i;
+    if (vends.some(v => !v)) throw new Error('falta la cartera de un vendedor. Probá de nuevo');
+  } else { const v = await api.leer('vendedores/' + d.i); if (!v) throw new Error('esa cartera no está en el último avance'); vends = [v]; sucId = v.sucursal; }
+  vends = vends.map(v => Object.assign({}, v, { nombre: titulo(v.nombre) }));
+  const sucNombre = nombreSuc(sucId, suc), quien = suc ? sucNombre + (d.q === 'matriz' ? ' todos los vendedores' : '') : vends[0].nombre;
+  const blob = d.q === 'avance' ? await PDF.pdfAvance({ suc, sucNombre, vends, avance, umbralSuc: suc ? umbralSuc(suc) : 0, umbralVend: FALTA_VEND })
+    : await PDF.pdfMatriz({ sucNombre, vends, avance, dia });
+  if (!blob) throw new Error('no hay clientes para ese día');
+  const nombre = `${d.q === 'avance' ? 'Avance' : 'Matriz'} ${quien}${dia != null ? ' ' + DIAS[dia][1] : ''} al ${fDMA(avance.fecha).replace(/\//g, '-')}.pdf`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w .-]/g, '').replace(/\s+/g, ' ');
+  return new File([blob], nombre, { type: 'application/pdf' });
+}
 function hojaGuia(rol, varias) {
   const pasos = rol === 'supervisor' ? [
     varias ? ['🏠🆕', 'Elegí la zona', 'Arriba de todo elegís qué mirar: zona vieja o zona nueva. Cada una muestra sus indicadores, sus vendedores y lo que cobrás ahí.'] : null,
     ['🏢', 'Indicadores', 'Cada indicador tiene su semáforo: 🟢 cumplido · 🟡 falta poco · 🔴 falta más.'],
     ['👆', 'Cada vendedor', 'Tocá un indicador y ves cuánto tiene, el objetivo y cuánto le falta a cada vendedor.'],
     ['👥', 'Vendedores', 'En «Vendedores» ves el avance y el premio de cada uno. Tocá uno para ver sus clientes.'],
-    ['⏳', 'A confirmar', 'Lo que los vendedores marcan como vendido. Cuando aparece en la venta, pasa a ✅ facturado.']
+    ['⏳', 'A confirmar', 'Lo que los vendedores marcan como vendido. Cuando aparece en la venta, pasa a ✅ facturado.'],
+    ['📄', 'PDF', 'Tocá «PDF» arriba a la derecha para descargar o mandar por WhatsApp el avance o la matriz.']
   ] : [
     ['📅', 'Mi día', 'Te muestra los clientes de tus rutas de hoy. Arriba podés elegir otro día.'],
     ['👆', 'Tocá un cliente', 'Vas a ver lo que le falta vender 🛒 y lo que ya tiene ✅.'],
     ['✅', '¿Le vendiste?', 'Tocá «Lo vendí». Queda ⏳ a confirmar hasta que aparezca en la venta.'],
     ['👣', 'La visita', 'Tocá el círculo ✓ de la izquierda cuando pasás por el cliente.'],
-    ['🏆', 'Mi avance', 'Mirá cuántos indicadores cumpliste y cuánto vas ganando. 🟢 cumplido · 🟡 te falta poco · 🔴 te falta más. Tocá uno para ver a qué clientes les falta.']
+    ['🏆', 'Mi avance', 'Mirá cuántos indicadores cumpliste y cuánto vas ganando. 🟢 cumplido · 🟡 te falta poco · 🔴 te falta más. Tocá uno para ver a qué clientes les falta.'],
+    ['📄', 'PDF', 'Tocá «PDF» arriba a la derecha para descargar tu avance o tu matriz.']
   ];
   return `<h2>👋 Cómo se usa la app</h2>` + pasos.filter(Boolean).map(([ic, t, d], i) => `<div class="paso"><div class="pic">${ic}</div><div><b>${i + 1}. ${esc(t)}</b><div class="small muted" style="margin-top:2px">${esc(d)}</div></div></div>`).join('') +
     `<button class="btn blk" style="margin-top:14px" data-a="guiaOk" data-r="${esc(rol)}">¡Entendido!</button>`;
@@ -741,6 +793,18 @@ const ACC = {
   },
   salir: async () => { cerrarHoja(); S.verComo = null; S.base = null; S.pila = []; S.solicitado = false; await api.salir(); },
   menu: () => abrirHoja(hojaMenu),
+  pdfMenu: () => { if (S.pdf && S.pdf.url) URL.revokeObjectURL(S.pdf.url); S.pdf = {}; abrirHoja(hojaPdf); },
+  async pdfHacer(d) {
+    if (S.pdf && S.pdf.estado === 'armando') return;
+    const yo = S.pdf = { estado: 'armando', nombre: 'Puede tardar unos segundos' }; pintarHoja();
+    await new Promise(r => setTimeout(r, 60));
+    let res;
+    try { const file = await armarPdf(d); res = { estado: 'listo', file, nombre: file.name, url: URL.createObjectURL(file) }; }
+    catch (e) { console.error(e); res = { err: 'No se pudo armar el PDF: ' + (e.code ? msgErr(e) : e.message) }; }
+    if (S.pdf !== yo) { if (res.url) URL.revokeObjectURL(res.url); return; }
+    S.pdf = res; if (hoja === hojaPdf) pintarHoja();
+  },
+  async pdfCompartir() { try { await navigator.share({ files: [S.pdf.file], title: S.pdf.nombre }); } catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir: tocá Descargar.'); } },
   guia: () => { const sc = pantallaActual(); const rol = sc && sc.tipo === 'suc' ? 'supervisor' : 'vendedor'; abrirHoja(() => hojaGuia(rol, sc && sc.lista && sc.lista.length > 1)); },
   guiaOk: d => { try { localStorage.setItem('cob_guia1_' + (d.r || 'vendedor'), '1'); } catch (_) { } cerrarHoja(); },
   cerrarHoja: () => cerrarHoja(),
