@@ -12,12 +12,24 @@ const BORRAR = { __borrar: 1 }, AHORA = { __ahora: 1 };
 const ADMIN = String(ADMIN_EMAIL || '').trim().toLowerCase();
 function hoyISO() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function diaHoy() { return (new Date().getDay() + 6) % 7; }
+function diasEntre(a, b) { const x = Date.parse(String(a).slice(0, 10)), y = Date.parse(String(b).slice(0, 10)); return (isFinite(x) && isFinite(y)) ? Math.round((y - x) / 86400000) : 0; }
 function fDM(iso) { if (!iso) return ''; const p = String(iso).slice(0, 10).split('-'); return p[2] + '/' + p[1]; }
 function fDMA(iso) { if (!iso) return ''; const p = String(iso).slice(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
 function fHora(iso) { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return ''; return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
 function mesNombre(mes) { if (!mes) return ''; const [y, m] = String(mes).split('-'); return (MESES[+m - 1] || '') + ' ' + y; }
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-const titulo = s => String(s || '').toLowerCase().replace(/(^|[\s.(-])(\S)/g, (m, a, b) => a + b.toUpperCase());
+const titulo = s => String(s || '').toLowerCase().replace(/(^|[\s.(-])(\S)/g, (m, a, b) => a + b.toUpperCase()).replace(/\((va|sm|zn)\)/gi, m => m.toUpperCase());
+function nombreSuc(id, d) { const s = String(id || ''); if (s.startsWith('zn_') || (d && d.zona)) return 'Zona Nueva'; if (s.includes('villa_angela')) return 'Villa Ángela'; if (s.startsWith('1_')) return 'San Martín'; return d ? titulo(d.corto || d.nombre) : s; }
+function nombreZona(id, lista) { const s = String(id || ''); if (lista && lista.length > 1 && lista.some(x => String(x).startsWith('zn_'))) { if (s.startsWith('zn_')) return 'Zona nueva'; if (s.includes('villa_angela')) return 'Zona vieja'; } return nombreSuc(id); }
+// dibujito para cada indicador (ayuda a reconocerlos de un vistazo)
+function iconoInd(n) {
+  const s = norm(n);
+  const t = [[/pan dulce/, '🍞'], [/snack/, '🥨'], [/alfajor/, '🍪'], [/mani/, '🥜'], [/vino/, '🍷'], [/^cvz|cerve/, '🍺'], [/fernet/, '🥃'],
+    [/monster|energ/, '⚡'], [/power/, '💪'], [/cep|ades|jugo/, '🧃'], [/benedictino|^aq\b|aquarius|agua/, '💧'], [/mini latas|lata/, '🥫'],
+    [/sprite/, '🍋'], [/fanta|crus|vpb/, '🍊'], [/coca/, '🥤']];
+  for (const [re, ic] of t) if (re.test(s)) return ic;
+  return '🛒';
+}
 function nombrePila(n) { const t = titulo(n).replace(/\(.*?\)/g, '').trim().split(/\s+/); return t.length > 1 ? t[1] : t[0] || ''; }
 const pl = (n, uno, varios) => fmtN(n) + ' ' + (n === 1 ? uno : varios);
 const ROLES = { admin: 'Administración', supervisor: 'Supervisor', vendedor: 'Vendedor' };
@@ -144,13 +156,22 @@ let tTimer = null;
 function toast(t) { const c = $('#toasts'); c.innerHTML = `<div class="toast">${esc(t)}</div>`; clearTimeout(tTimer); tTimer = setTimeout(() => c.innerHTML = '', 3200); }
 const cargando = (t = 'Cargando…') => `<div class="cargando"><div style="text-align:center"><div class="rueda"></div>${esc(t)}</div></div>`;
 const vacio = (e, t, s = '') => `<div class="vacio"><div class="e">${e}</div><div><b>${esc(t)}</b></div>${s ? `<div class="small" style="margin-top:4px">${s}</div>` : ''}</div>`;
-function barra(cub, obj, conf = 0) {
+// Semáforo: verde si llegó, amarillo si está cerca (falta <= umbral), rojo si falta más.
+function estadoFalta(falta, umbral) { return falta <= 0 ? 'ok' : (falta <= umbral ? 'cerca' : 'lejos'); }
+function barra(cub, obj, conf = 0, umbral = 0) {
   const p = obj > 0 ? Math.min(100, cub / obj * 100) : (cub > 0 ? 100 : 0);
   const pc = obj > 0 ? Math.min(100 - p, conf / obj * 100) : 0;
-  return `<div class="bar"><i class="${cub >= obj && obj > 0 ? 'ok' : ''}" style="width:${p.toFixed(1)}%"></i>${pc > 0 ? `<i class="cf" style="left:${p.toFixed(1)}%;width:${pc.toFixed(1)}%"></i>` : ''}</div>`;
+  const st = obj > 0 ? estadoFalta(obj - cub, umbral) : 'lejos';
+  return `<div class="bar"><i class="${st === 'ok' ? 'ok' : st === 'cerca' ? 'cerca' : ''}" style="width:${p.toFixed(1)}%"></i>${pc > 0 ? `<i class="cf" style="left:${p.toFixed(1)}%;width:${pc.toFixed(1)}%"></i>` : ''}</div>`;
 }
+function pillFalta(falta, umbral, txtOk = '🟢 cumplido') {
+  const st = estadoFalta(falta, umbral);
+  return st === 'ok' ? `<span class="pill ok">${txtOk}</span>` : `<span class="pill ${st === 'cerca' ? 'cerca' : 'mal'}">${st === 'cerca' ? '🟡' : '🔴'} faltan ${fmtN(falta)}</span>`;
+}
+const FALTA_VEND = 10;   // vendedor en amarillo: le faltan 10 clientes o menos
+// sucursal o zona en amarillo: 10 por vendedor (San Martín 8 → 80, Villa Ángela 6 → 60, Zona Nueva 4 → 40)
+function umbralSuc(D) { return FALTA_VEND * Math.max(1, ((D && D.vendedores) || []).length); }
 
-/* ============================ pantalla principal ============================ */
 function esAdmin() {
   if (!S.user) return false;
   if (ADMIN && S.user.email === ADMIN) return true;
@@ -169,13 +190,17 @@ function vista() {
 
   // pantalla base según el rol (o "Ver como" del administrador)
   let claveBase, base;
-  if (admin && S.verComo) { claveBase = 'vc:' + S.verComo.tipo + ':' + S.verComo.id; base = S.verComo.tipo === 'vend' ? { tipo: 'vend', id: S.verComo.id, modo: 'prueba', tab: 'dia' } : { tipo: 'suc', id: S.verComo.id, modo: 'prueba', tab: 'suc' }; }
+  if (admin && S.verComo) { claveBase = 'vc:' + S.verComo.tipo + ':' + S.verComo.id; base = S.verComo.tipo === 'vend' ? { tipo: 'vend', id: S.verComo.id, modo: 'prueba', tab: 'dia' } : { tipo: 'suc', id: S.verComo.id, lista: S.verComo.lista, modo: 'prueba', tab: 'suc' }; }
   else if (admin) { claveBase = 'admin'; base = { tipo: 'admin', tab: 'sucs' }; }
   else if (perfil.rol === 'supervisor') { const l = perfil.sucursales || []; claveBase = 'sup:' + l.join(','); base = { tipo: 'suc', id: l[0], lista: l, modo: 'propio', tab: 'suc' }; }
   else { claveBase = 'vend:' + perfil.vendedor; base = { tipo: 'vend', id: perfil.vendedor, modo: 'propio', tab: 'dia' }; }
   if (!S.base || S.base.clave !== claveBase) { base.clave = claveBase; S.base = base; S.pila = []; }
 
   const sc = S.pila.length ? S.pila[S.pila.length - 1] : S.base;
+  if (!admin && avance && !S.guiaVista) {
+    S.guiaVista = true; let visto = false; try { visto = localStorage.getItem('cob_guia1_' + perfil.rol) === '1'; } catch (_) { }
+    if (!visto) setTimeout(() => { if (!hoja) abrirHoja(() => hojaGuia(perfil.rol, S.base && S.base.lista && S.base.lista.length > 1)); }, 700);
+  }
   let r;
   if (!avance) r = { titulo: 'Coberturas', sub: admin ? 'Administración' : (ROLES[perfil.rol] || ''), cuerpo: sinAvance(admin), nav: sc.tipo === 'admin' ? navAdmin() : null };
   else if (sc.tipo === 'vend') r = vistaVend(sc, avance);
@@ -252,7 +277,7 @@ function armar(V, M, fecha) {
     const est = inds.map((ind, i) => {
       let e;
       if (c.m && c.m[i] === '1') e = 'ok';
-      else if (t[ind.k]) e = t[ind.k] < fecha ? 'nf' : 'cf';
+      else if (t[ind.k]) e = diasEntre(t[ind.k], fecha) >= 2 ? 'nf' : 'cf';
       else e = 'no';
       if (e !== 'ok' && ind.dada && !ind.info) e = 'dd';
       if (!ind.info) {
@@ -271,8 +296,8 @@ function vistaVend(sc, avance) {
   const V = ver('vendedores/' + sc.id);
   const mp = marcasPath(sc, avance);
   const M = ver(mp);
-  const tit = { titulo: V ? titulo(V.nombre) : 'Vendedor', sub: V ? (V.sucursalNombre ? titulo(V.sucursalNombre) : '') : '' };
-  const nav = [['dia', '📍', 'Mi día'], ['cli', '👥', 'Clientes'], ['av', '📈', sc.modo === 'lectura' ? 'Avance' : 'Mi avance']];
+  const tit = { titulo: V ? titulo(V.nombre) : 'Vendedor', sub: V ? nombreSuc(V.sucursal) : '' };
+  const nav = [['dia', '📅', 'Mi día'], ['cli', '👥', sc.modo === 'lectura' ? 'Clientes' : 'Mis clientes'], ['av', '🏆', sc.modo === 'lectura' ? 'Avance' : 'Mi avance']];
   if (S.errs['vendedores/' + sc.id]) return Object.assign(tit, { cuerpo: `<div class="card">${vacio('🔒', 'No se pudo abrir la cartera', esc(msgErr({ code: S.errs['vendedores/' + sc.id] })))}</div>`, nav: null });
   if (V === undefined) return Object.assign(tit, { cuerpo: cargando('Cargando la cartera…'), nav });
   if (!V) return Object.assign(tit, { cuerpo: `<div class="card">${vacio('🔎', 'No está tu cartera en el último avance', 'Avisale a administración para que lo revise.')}</div>`, nav: null });
@@ -294,26 +319,30 @@ function avisoInstalar() {
     <button class="btn chico" data-a="instalar">Cómo</button><button class="lnk" style="color:var(--gris);padding:6px" data-a="noInstalar">✕</button></div>`;
 }
 function leyenda() {
-  return `<div class="leyenda"><span class="pill mal">❌ falta</span><span class="pill cf">⏳ a confirmar</span><span class="pill ok">✓ facturado</span></div>`;
+  return `<div class="leyenda"><span class="pill mal">🛒 le falta</span><span class="pill cf">⏳ vendido, a confirmar</span><span class="pill ok">✅ ya lo tiene</span></div>`;
 }
 function vendDia(sc, V, X) {
   const grupos = V.grupos || [];
   const conRuta = grupos.filter(g => g.cod);
-  if (!conRuta.length) return `<div class="card">${vacio('🗺️', 'Tu cartera no tiene rutas cargadas', 'Mirá todos tus clientes en la pestaña Clientes.')}</div>`;
+  if (!conRuta.length) return `<div class="card">${vacio('🗺️', 'Tu cartera no tiene rutas cargadas', 'Mirá todos tus clientes en la pestaña «Mis clientes».')}</div>`;
   const usados = new Set(); conRuta.forEach(g => (g.dias || []).forEach(d => usados.add(d)));
   let dia = S.ui.dia; if (dia == null || !usados.has(dia)) dia = usados.has(diaHoy()) ? diaHoy() : [...usados].sort()[0];
-  const hoy = hoyISO();
+  const hoy = hoyISO(), esHoy = dia === diaHoy();
   const delDia = conRuta.filter(g => (g.dias || []).includes(dia));
   const codes = []; delDia.forEach(g => g.cli.forEach(c => codes.push(c)));
   const cl = codes.map(c => X.porCod.get(c)).filter(Boolean);
   const vis = cl.filter(c => c.vis === hoy).length, falt = cl.reduce((n, c) => n + c.faltan, 0), conf = cl.reduce((n, c) => n + c.conf, 0);
   let h = sc.modo === 'propio' ? avisoInstalar() : '';
-  h += `<div class="chips">${[0, 1, 2, 3, 4, 5, 6].filter(d => usados.has(d)).map(d => `<button class="chip ${d === dia ? 'on' : ''}" data-a="dia" data-d="${d}">${d === diaHoy() ? 'Hoy · ' : ''}${DIAS[d][0]}</button>`).join('')}</div>`;
-  h += `<div class="card"><div class="small muted" style="margin-bottom:8px">${DIAS[dia][1]}${dia === diaHoy() ? ' (hoy)' : ''} · ${delDia.map(g => 'Ruta ' + esc(g.cod)).join(', ')}</div>
-    <div class="kpis"><div class="kpi"><div class="v num">${fmtN(cl.length)}</div><div class="l">clientes para visitar</div></div>
-    <div class="kpi ${vis === cl.length && cl.length ? 'ok' : ''}"><div class="v num">${dia === diaHoy() ? fmtN(vis) : '–'}</div><div class="l">visitados hoy</div></div>
-    <div class="kpi"><div class="v num" style="color:var(--mal)">${fmtN(falt)}</div><div class="l">coberturas por convertir</div></div>
-    <div class="kpi"><div class="v num" style="color:var(--conf)">${fmtN(conf)}</div><div class="l">marcadas a confirmar</div></div></div></div>`;
+  h += `<div class="chips">${[0, 1, 2, 3, 4, 5, 6].filter(d => usados.has(d)).map(d => `<button class="chip ${d === dia ? 'on' : ''}" data-a="dia" data-d="${d}">${d === diaHoy() ? '📅 Hoy · ' : ''}${DIAS[d][0]}</button>`).join('')}</div>`;
+  h += `<div class="card"><div class="hoy-t">📅 ${DIAS[dia][1]}${esHoy ? ' · hoy' : ''}</div>
+    <div class="small muted" style="margin:2px 0 10px">${delDia.map(g => '📍 Ruta ' + esc(g.cod) + (g.desc ? ' ' + esc(titulo(g.desc.replace(/^.*? - /, ''))) : '')).join(' · ')}</div>
+    <div class="kpis">
+      <div class="kpi"><div class="ico">🏪</div><div class="v num">${fmtN(cl.length)}</div><div class="l">clientes para visitar</div></div>
+      <div class="kpi ${esHoy && vis === cl.length && cl.length ? 'ok' : ''}"><div class="ico">👣</div><div class="v num">${esHoy ? fmtN(vis) : '–'}</div><div class="l">ya visitados hoy</div></div>
+      <div class="kpi"><div class="ico">🛒</div><div class="v num" style="color:var(--mal)">${fmtN(falt)}</div><div class="l">productos que les faltan</div></div>
+      <div class="kpi"><div class="ico">⏳</div><div class="v num" style="color:var(--conf)">${fmtN(conf)}</div><div class="l">vendidos a confirmar</div></div></div>
+    ${esHoy && cl.length ? `<div style="margin-top:12px">${barra(vis, cl.length, 0, 0)}</div><div class="small muted" style="margin-top:5px">Visitaste ${fmtN(vis)} de ${fmtN(cl.length)} clientes de hoy</div>` : ''}</div>`;
+  h += `<div class="tip">👆 Tocá un cliente para ver qué le falta. Tocá el círculo <b>✓</b> cuando lo visitás.</div>`;
   h += filtros(false);
   h += leyenda();
   delDia.forEach(g => { h += bloqueRuta(sc, g, X); });
@@ -321,8 +350,8 @@ function vendDia(sc, V, X) {
 }
 function filtros(conBuscar) {
   const f = S.ui.filtro;
-  let h = conBuscar ? `<div class="buscar"><span>🔎</span><input class="tx" id="q" type="search" placeholder="Buscar cliente o código" data-in="q" data-re value="${esc(S.ui.q)}"></div>` : '';
-  h += `<div class="chips">${[['todos', 'Todos'], ['faltan', 'Con faltantes'], ['novis', 'Sin visitar hoy']].map(([k, t]) => `<button class="chip ${f === k ? 'on' : ''}" data-a="filtro" data-f="${k}">${t}</button>`).join('')}</div>`;
+  let h = conBuscar ? `<div class="buscar"><span>🔎</span><input class="tx" id="q" type="search" placeholder="Buscar cliente por nombre o código" data-in="q" data-re value="${esc(S.ui.q)}"></div>` : '';
+  h += `<div class="chips">${[['todos', 'Todos'], ['faltan', '🛒 Les falta algo'], ['novis', '👣 Sin visitar hoy']].map(([k, t]) => `<button class="chip ${f === k ? 'on' : ''}" data-a="filtro" data-f="${k}">${t}</button>`).join('')}</div>`;
   return h;
 }
 function pasaFiltro(c, X, conInd) {
@@ -338,8 +367,8 @@ function bloqueRuta(sc, g, X, conInd) {
   const cl = g.cli.map(c => X.porCod.get(c)).filter(c => c && pasaFiltro(c, X, conInd));
   const total = g.cli.length;
   const dias = (g.dias || []).map(d => DIAS[d] ? DIAS[d][0] : '').filter(Boolean).join(' · ');
-  let h = `<div class="ruta"><div class="sp"><div class="t">${g.cod ? 'Ruta ' + esc(g.cod) : 'Sin ruta asignada'}${g.desc ? ' · ' + esc(titulo(g.desc.replace(/^.*? - /, ''))) : ''}</div>
-    <div class="s">${dias ? '🗓 ' + dias + ' · ' : ''}${fmtN(total)} clientes</div></div></div>`;
+  let h = `<div class="ruta"><div class="sp"><div class="t">📍 ${g.cod ? 'Ruta ' + esc(g.cod) : 'Sin ruta asignada'}${g.desc ? ' · ' + esc(titulo(g.desc.replace(/^.*? - /, ''))) : ''}</div>
+    <div class="s">${dias ? '📅 ' + dias + ' · ' : ''}${fmtN(total)} clientes</div></div></div>`;
   if (!cl.length) return h + `<div class="small muted" style="margin:0 4px 10px">Ningún cliente con este filtro.</div>`;
   cl.forEach(c => { h += tarjeta(sc, c, X); });
   return h;
@@ -349,32 +378,37 @@ function tarjeta(sc, c, X) {
   const visHoy = c.vis === hoy;
   const sub = ['Cód. ' + esc(c.c)];
   if (c.t) sub.push(c.t === 'oro' ? '🥇 Oro' : (c.t === 'plata' ? '🥈 Plata' : esc(c.t)));
-  if (c.vis && !visHoy) sub.push('visitado ' + fDM(c.vis));
-  if (visHoy && !ed) sub.push('visitado hoy');
-  const pills = (c.faltan ? `<span class="pill mal">faltan ${c.faltan}</span>` : `<span class="pill ok">completo ✓</span>`) + (c.conf ? `<span class="pill cf">${c.conf} a confirmar</span>` : '');
-  let h = `<div class="cli" id="c-${esc(c.c)}"><div class="cab" data-a="abrir" data-k="${esc(key)}">
-    ${ed ? `<button class="vis ${visHoy ? 'si' : ''}" data-a="visita" data-c="${esc(c.c)}" aria-label="Marcar visitado">✓</button>` : `<span class="vis ${visHoy ? 'si' : ''}">✓</span>`}
+  if (c.vis && !visHoy) sub.push('👣 visitado el ' + fDM(c.vis));
+  if (visHoy && !ed) sub.push('👣 visitado hoy');
+  const pills = (c.faltan ? `<span class="pill mal">🛒 le faltan ${c.faltan}</span>` : `<span class="pill ok">⭐ tiene todo</span>`) + (c.conf ? `<span class="pill cf">⏳ ${c.conf} a confirmar</span>` : '');
+  let h = `<div class="cli ${ab ? 'ab' : ''}" id="c-${esc(c.c)}"><div class="cab" data-a="abrir" data-k="${esc(key)}">
+    ${ed ? `<button class="vis ${visHoy ? 'si' : ''}" data-a="visita" data-c="${esc(c.c)}" aria-label="Marcar visitado"><span class="vck">✓</span><span class="vtx">${visHoy ? 'visité' : 'visita'}</span></button>` : `<span class="vis ${visHoy ? 'si' : ''}"><span class="vck">✓</span></span>`}
     <div class="nm"><b>${esc(titulo(c.n))}</b><span>${sub.join(' · ')}</span></div>
-    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">${pills}</div></div>`;
+    <div class="pl">${pills}</div><span class="chev">${ab ? '▾' : '›'}</span></div>`;
   if (ab) {
     h += `<div class="det">`;
-    const ok = [], inf = [];
+    if (ed) h += `<button class="btn blk chico ${visHoy ? 'okb' : 'sec'}" style="margin:6px 0 4px" data-a="visita" data-c="${esc(c.c)}">${visHoy ? '✓ Lo visité hoy · tocá para quitar' : '👣 Marcar que lo visité hoy'}</button>`;
+    const falta = [], conf = [], ok = [], inf = [];
     X.inds.forEach((ind, i) => {
       const e = c.est[i];
-      if (ind.info) { inf.push(`<span class="pill ${e === 'ok' ? 'inf' : 'gr'}">${e === 'ok' ? '✓ ' : ''}${esc(ind.n)}</span>`); return; }
-      if (e === 'ok') { ok.push(`<span class="pill ok">✓ ${esc(ind.n)}</span>`); return; }
-      if (e === 'dd') { ok.push(`<span class="pill gr" title="${esc(ind.dada)}">${esc(ind.n)} · dado por cumplido</span>`); return; }
+      if (ind.info) { inf.push(`<span class="pill ${e === 'ok' ? 'inf' : 'gr'}">${iconoInd(ind.n)} ${e === 'ok' ? '✓ ' : ''}${esc(ind.n)}</span>`); return; }
+      if (e === 'ok') { ok.push(`<span class="pill ok">${iconoInd(ind.n)} ${esc(ind.n)}</span>`); return; }
+      if (e === 'dd') { ok.push(`<span class="pill gr" title="${esc(ind.dada)}">${iconoInd(ind.n)} ${esc(ind.n)} · dado por cumplido</span>`); return; }
       const p = c.p && c.p[ind.k];
       const det = p ? `Tiene ${esc(p.tiene)} · le falta ${esc(p.falta)}` : '';
-      let estTx = '', btn = '';
-      if (e === 'cf') { estTx = `Marcado ${c.tics[ind.k] === hoy ? 'hoy' : 'el ' + fDM(c.tics[ind.k])} · a confirmar`; btn = ed ? `<button class="tic cf" data-a="tic" data-c="${esc(c.c)}" data-i="${esc(ind.k)}">⏳ A confirmar</button>` : `<span class="pill cf">a confirmar</span>`; }
-      else if (e === 'nf') { estTx = `Marcado el ${fDM(c.tics[ind.k])} · no figura en la venta al ${fDM(X.fecha)}`; btn = ed ? `<button class="tic mal" data-a="tic" data-c="${esc(c.c)}" data-i="${esc(ind.k)}">Quitar</button>` : `<span class="pill mal">no figura</span>`; }
-      else { btn = ed ? `<button class="tic" data-a="tic" data-c="${esc(c.c)}" data-i="${esc(ind.k)}">Vendí</button>` : `<span class="pill mal">falta</span>`; }
-      h += `<div class="it"><div class="q"><b>${esc(ind.n)}</b>${det || estTx ? `<span>${[det, estTx].filter(Boolean).join(' · ')}</span>` : ''}</div>${btn}</div>`;
+      if (e === 'cf') {
+        conf.push(`<div class="it"><span class="ico">${iconoInd(ind.n)}</span><div class="q"><b>${esc(ind.n)}</b><span>Lo marcaste ${c.tics[ind.k] === hoy ? 'hoy' : 'el ' + fDM(c.tics[ind.k])}. Se confirma cuando aparezca en la venta.</span></div>${ed ? `<button class="tic cf" data-a="tic" data-c="${esc(c.c)}" data-i="${esc(ind.k)}">↩️ Deshacer</button>` : `<span class="pill cf">⏳ a confirmar</span>`}</div>`);
+      } else if (e === 'nf') {
+        falta.push(`<div class="it"><span class="ico">${iconoInd(ind.n)}</span><div class="q"><b>${esc(ind.n)}</b><span>${det ? det + ' · ' : ''}⚠️ Lo marcaste el ${fDM(c.tics[ind.k])} pero no figura en la venta al ${fDM(X.fecha)}</span></div>${ed ? `<button class="tic mal" data-a="tic" data-c="${esc(c.c)}" data-i="${esc(ind.k)}">Quitar</button>` : `<span class="pill mal">no figura</span>`}</div>`);
+      } else {
+        falta.push(`<div class="it"><span class="ico">${iconoInd(ind.n)}</span><div class="q"><b>${esc(ind.n)}</b>${det ? `<span>${det}</span>` : ''}</div>${ed ? `<button class="tic" data-a="tic" data-c="${esc(c.c)}" data-i="${esc(ind.k)}">✅ Lo vendí</button>` : `<span class="pill mal">falta</span>`}</div>`);
+      }
     });
-    if (!c.faltan && !c.conf) h += `<div class="small" style="padding:8px 0;color:var(--ok)"><b>¡Este cliente ya tiene todos los indicadores!</b></div>`;
-    if (ok.length) h += `<div class="small muted" style="margin-top:10px">Ya tiene:</div><div class="ya">${ok.join('')}</div>`;
-    if (inf.length) h += `<div class="small muted" style="margin-top:10px">Informativos (no suman):</div><div class="ya">${inf.join('')}</div>`;
+    if (falta.length) h += `<div class="sec-t">🛒 Le falta vender (${falta.length})</div>${falta.join('')}`;
+    if (conf.length) h += `<div class="sec-t">⏳ Vendido, a confirmar (${conf.length})</div>${conf.join('')}`;
+    if (!falta.length && !conf.length) h += `<div class="fiesta">🎉 ¡Este cliente ya tiene todos los indicadores!</div>`;
+    if (ok.length) h += `<div class="sec-t">✅ Ya lo tiene (${ok.length})</div><div class="ya">${ok.join('')}</div>`;
+    if (inf.length) h += `<div class="sec-t">ℹ️ Informativos (no suman)</div><div class="ya">${inf.join('')}</div>`;
     h += `</div>`;
   }
   return h + `</div>`;
@@ -383,7 +417,7 @@ function vendClientes(sc, V, X) {
   let h = filtros(true);
   if (S.ui.filtroInd != null) {
     const ind = X.inds.find(d => d.k === S.ui.filtroInd);
-    if (ind) h += `<div class="aviso inf row"><span class="sp">Mostrando los clientes que todavía <b>no tienen ${esc(ind.n)}</b>.</span><button class="btn chico sec" data-a="sinFiltroInd">Ver todos</button></div>`;
+    if (ind) h += `<div class="aviso inf row"><span class="sp">${iconoInd(ind.n)} Clientes que todavía <b>no tienen ${esc(ind.n)}</b></span><button class="btn chico sec" data-a="sinFiltroInd">Ver todos</button></div>`;
   }
   h += leyenda();
   const n = X.cli.filter(c => pasaFiltro(c, X, true)).length;
@@ -396,96 +430,111 @@ function vendClientes(sc, V, X) {
   return h;
 }
 function vendAvance(sc, V, X) {
+  const yo = sc.modo !== 'lectura';
   const real = X.inds.map((d, i) => Object.assign({ i }, d, X.porInd[i])).filter(d => !d.info);
-  const met = d => d.obj > 0 && d.cub >= d.obj;
+  const met = d => (d.obj > 0 && d.cub >= d.obj) || !!d.dada;
   const conConf = real.filter(d => d.obj > 0 && !met(d) && d.cub + d.cf >= d.obj).length;
   const totConf = real.reduce((n, d) => n + d.cf, 0);
-  let h = `<div class="card"><div class="kpis">
-    <div class="kpi"><div class="v num">${V.cumplidos}<span style="font-size:15px;color:var(--gris)"> de ${V.totalInd}</span></div><div class="l">indicadores cumplidos</div></div>
-    <div class="kpi ok"><div class="v num">${fmtP(V.premio)}</div><div class="l">premio ganado</div></div></div>
-    <div style="margin-top:12px">${barra(V.cumplidos, V.totalInd)}</div>
-    <div class="small muted" style="margin-top:8px">Cartera: ${fmtN(V.padron)} clientes. ${totConf ? `${sc.modo === 'lectura' ? 'Tiene' : 'Tenés'} <b style="color:var(--conf)">${pl(totConf, 'venta marcada', 'ventas marcadas')}</b> a confirmar${conConf ? `: si se confirma${totConf > 1 ? 'n' : ''}, ${sc.modo === 'lectura' ? 'cumpliría' : 'cumplirías'} <b>${pl(conConf, 'indicador', 'indicadores')}</b> más` : ''}.` : ''}</div></div>`;
-  const pend = real.filter(d => !met(d) && !d.dada).sort((a, b) => (a.obj - a.cub) - (b.obj - b.cub));
-  const ok = real.filter(d => met(d) || d.dada);
+  const maxPremio = real.reduce((n, d) => n + (Number(d.premio) || 0), 0);
+  let h = `<div class="card premio"><div class="row"><div class="big">🏆</div><div class="sp">
+      <div class="small muted">${yo ? 'Premio que vas ganando' : 'Premio que va ganando'}</div>
+      <div class="pm num">${fmtP(V.premio)}</div>
+      ${maxPremio ? `<div class="small muted">Si cumple${yo ? 's' : ''} todos: ${fmtP(maxPremio)}</div>` : ''}</div></div>
+    <div style="margin-top:12px">${barra(V.cumplidos, V.totalInd, 0, 0)}</div>
+    <div class="cumpl"><b class="num">✅ ${V.cumplidos} de ${V.totalInd}</b> indicadores cumplidos</div><div class="small muted">🏪 ${fmtN(V.padron)} clientes en ${yo ? 'tu' : 'su'} cartera</div>
+    ${totConf ? `<div class="aviso az" style="margin:12px 0 0">⏳ ${yo ? 'Tenés' : 'Tiene'} <b>${pl(totConf, 'venta marcada', 'ventas marcadas')}</b> a confirmar${conConf ? `. Si se confirma${totConf > 1 ? 'n' : ''}, ${yo ? 'cumplirías' : 'cumpliría'} <b>${pl(conConf, 'indicador', 'indicadores')}</b> más` : ''}.</div>` : ''}</div>`;
+  h += `<div class="leyenda"><span class="pill ok">🟢 cumplido</span><span class="pill cerca">🟡 faltan ${FALTA_VEND} o menos</span><span class="pill mal">🔴 faltan más de ${FALTA_VEND}</span></div>`;
+  const pend = real.filter(d => !met(d)).sort((a, b) => (a.obj - a.cub) - (b.obj - b.cub));
+  const ok = real.filter(met);
   const fila = d => {
-    const falta = Math.max(0, d.obj - d.cub);
-    return `<div class="ind tap" data-a="verInd" data-i="${esc(d.k)}"><div class="row"><div class="n sp">${esc(d.n)}</div>${met(d) || d.dada ? `<span class="pill ok">✓ cumplido</span>` : `<span class="pill mal">faltan ${falta}</span>`}</div>
-      ${barra(d.cub, d.obj, d.cf)}
-      <div class="d"><span class="num">${fmtN(d.cub)} de ${fmtN(d.obj)} clientes</span>${d.cf ? `<span class="pill cf">+${d.cf} a confirmar</span>` : ''}${d.nf ? `<span class="pill mal">${pl(d.nf, 'no figura', 'no figuran')}</span>` : ''}<span class="sp"></span><span>${fmtP(d.premio)}</span></div>
-      ${d.dada ? `<div class="d">Dado por cumplido: ${esc(d.dada)}</div>` : ''}</div>`;
+    const falta = met(d) ? 0 : Math.max(0, d.obj - d.cub);
+    return `<div class="ind tap" data-a="verInd" data-i="${esc(d.k)}"><div class="row"><span class="ico">${iconoInd(d.n)}</span><div class="n sp">${esc(d.n)}</div>${pillFalta(falta, FALTA_VEND)}</div>
+      ${barra(d.cub, d.obj, d.cf, FALTA_VEND)}
+      <div class="d"><span class="num">${yo ? 'Tenés' : 'Tiene'} ${fmtN(d.cub)} de ${fmtN(d.obj)} clientes</span>${d.cf ? `<span class="pill cf">⏳ +${d.cf} a confirmar</span>` : ''}${d.nf ? `<span class="pill mal">⚠️ ${pl(d.nf, 'no figura', 'no figuran')}</span>` : ''}<span class="sp"></span><span>💰 ${fmtP(d.premio)}</span></div>
+      ${d.dada ? `<div class="d">✓ Dado por cumplido: ${esc(d.dada)}</div>` : (!met(d) ? `<div class="d" style="color:var(--rojo);font-weight:600">👉 Ver a quién le falta</div>` : '')}</div>`;
   };
-  if (pend.length) h += `<h3>Por cumplir (${pend.length})</h3><div class="card pl">${pend.map(fila).join('')}</div>`;
-  if (ok.length) h += `<h3>Cumplidos (${ok.length})</h3><div class="card pl">${ok.map(fila).join('')}</div>`;
+  if (pend.length) h += `<h3>🎯 ${yo ? 'Te falta' : 'Le falta'} cumplir (${pend.length})</h3><div class="card pl">${pend.map(fila).join('')}</div>`;
+  if (ok.length) h += `<h3>✅ ${yo ? 'Ya cumpliste' : 'Ya cumplió'} (${ok.length})</h3><div class="card pl">${ok.map(fila).join('')}</div>`;
   const inf = X.inds.filter(d => d.info);
-  if (inf.length) h += `<h3>Informativos</h3><div class="card pl">${inf.map(d => `<div class="ind"><div class="row"><div class="n sp">${esc(d.n)}</div><span class="num">${fmtN(d.cub)} clientes</span></div></div>`).join('')}</div>`;
-  h += `<p class="small muted" style="margin:6px 4px 16px">Tocá un indicador para ver los clientes que todavía no lo tienen.</p>`;
+  if (inf.length) h += `<h3>ℹ️ Informativos (no suman)</h3><div class="card pl">${inf.map(d => `<div class="ind"><div class="row"><span class="ico">${iconoInd(d.n)}</span><div class="n sp">${esc(d.n)}</div><span class="num">${fmtN(d.cub)} clientes</span></div></div>`).join('')}</div>`;
   return h;
 }
 
 /* ============================ supervisor / sucursal ============================ */
 function vistaSuc(sc, avance) {
   const D = sc.id ? ver('sucursales/' + sc.id) : null;
-  const r = { titulo: D ? titulo(D.corto || D.nombre) : 'Sucursal', sub: sc.modo === 'prueba' ? 'Vista de supervisor' : (sc.modo === 'admin' ? 'Sucursal' : 'Supervisor') };
-  const nav = [['suc', '🏢', 'Sucursal'], ['vends', '👥', 'Vendedores'], ['marcas', '⏳', 'A confirmar']];
+  const r = { titulo: nombreSuc(sc.id, D), sub: sc.modo === 'prueba' ? 'Vista de supervisor' : (sc.modo === 'admin' ? 'Sucursal' : 'Supervisor') };
+  const nav = [['suc', '🏢', sc.lista && sc.lista.length > 1 ? 'Zona' : 'Sucursal'], ['vends', '👥', 'Vendedores'], ['marcas', '⏳', 'A confirmar']];
   if (!sc.id) return Object.assign(r, { cuerpo: `<div class="card">${vacio('🏢', 'No tenés sucursales asignadas', 'Avisale a administración.')}</div>`, nav: null });
-  if (S.errs['sucursales/' + sc.id]) return Object.assign(r, { cuerpo: `<div class="card">${vacio('🔒', 'No se pudo abrir la sucursal', esc(msgErr({ code: S.errs['sucursales/' + sc.id] })))}</div>`, nav: null });
-  if (D === undefined) return Object.assign(r, { cuerpo: cargando(), nav });
-  if (!D) return Object.assign(r, { cuerpo: `<div class="card">${vacio('🔎', 'Esta sucursal no está en el último avance')}</div>`, nav });
   let h = '';
-  if (sc.lista && sc.lista.length > 1) h += `<div class="chips">${sc.lista.map(id => { const d = S.docs['sucursales/' + id]; return `<button class="chip ${id === sc.id ? 'on' : ''}" data-a="cambiarSuc" data-s="${esc(id)}">${esc(d ? titulo(d.corto) : id)}</button>`; }).join('')}</div>`;
+  if (sc.lista && sc.lista.length > 1) {
+    let tot = 0, todas = true;
+    h += `<div class="zonas">${sc.lista.map(id => { const d = ver('sucursales/' + id); if (d) tot += Number(d.premioSup) || 0; else todas = false;
+      return `<button class="zona ${id === sc.id ? 'on' : ''}" data-a="cambiarSuc" data-s="${esc(id)}"><span class="zt">${String(id).startsWith('zn_') ? '🆕' : '🏠'} ${esc(nombreZona(id, sc.lista))}</span><span class="zs">${d ? `✅ ${d.cumplidos}/${d.totalInd} · 💰 ${fmtP(d.premioSup)}` : '…'}</span></button>`; }).join('')}</div>`;
+    if (todas) h += `<div class="small" style="margin:-4px 4px 12px">💰 Entre las ${sc.lista.length} zonas ${sc.modo === 'propio' ? 'vas cobrando' : 'va cobrando'} <b>${fmtP(tot)}</b>. Tocá una zona para ver su información.</div>`;
+  }
+  if (S.errs['sucursales/' + sc.id]) return Object.assign(r, { cuerpo: h + `<div class="card">${vacio('🔒', 'No se pudo abrir la sucursal', esc(msgErr({ code: S.errs['sucursales/' + sc.id] })))}</div>`, nav: null });
+  if (D === undefined) return Object.assign(r, { cuerpo: h + cargando(), nav });
+  if (!D) return Object.assign(r, { cuerpo: h + `<div class="card">${vacio('🔎', 'Esta sucursal no está en el último avance')}</div>`, nav });
   if (sc.tab === 'vends') h += sucVendedores(sc, D, avance);
   else if (sc.tab === 'marcas') h += panelMarcas(D.vendedores.map(v => ({ id: v.id, nombre: v.nombre })), avance);
   else h += sucResumen(sc, D);
   return Object.assign(r, { cuerpo: h, nav });
 }
 function sucResumen(sc, D) {
-  let h = `<div class="card"><div class="kpis">
-    <div class="kpi"><div class="v num">${D.cumplidos}<span style="font-size:15px;color:var(--gris)"> de ${D.totalInd}</span></div><div class="l">indicadores cumplidos</div></div>
-    <div class="kpi ok"><div class="v num">${fmtP(D.premioSup)}</div><div class="l">premio supervisor</div></div></div>
-    <div style="margin-top:12px">${barra(D.cumplidos, D.totalInd)}</div>
-    <div class="small muted" style="margin-top:8px">Padrón: ${fmtN(D.padron)} clientes · ${D.vendedores.length} vendedores</div></div>`;
+  const um = umbralSuc(D);
+  let h = `<div class="card premio"><div class="row"><div class="big">💰</div><div class="sp">
+      <div class="small muted">Premio del supervisor${sc.lista && sc.lista.length > 1 ? ' en esta zona' : ''}</div>
+      <div class="pm num">${fmtP(D.premioSup)}</div></div></div>
+    <div style="margin-top:12px">${barra(D.cumplidos, D.totalInd, 0, 0)}</div>
+    <div class="cumpl"><b class="num">✅ ${D.cumplidos} de ${D.totalInd}</b> indicadores cumplidos</div><div class="small muted">🏪 ${fmtN(D.padron)} clientes · 👥 ${D.vendedores.length} vendedores</div></div>`;
+  h += `<div class="leyenda"><span class="pill ok">🟢 cumplido</span><span class="pill cerca">🟡 faltan ${um} o menos</span><span class="pill mal">🔴 faltan más de ${um}</span></div>`;
   const real = (D.inds || []).filter(d => !d.info);
-  const met = d => (d.obj > 0 && d.cub >= d.obj) || d.dada;
-  const pend = real.filter(d => !met(d)).sort((a, b) => (a.obj - a.cub) / (a.obj || 1) - (b.obj - b.cub) / (b.obj || 1));
+  const met = d => (d.obj > 0 && d.cub >= d.obj) || !!d.dada;
+  const pend = real.filter(d => !met(d)).sort((a, b) => (a.obj - a.cub) - (b.obj - b.cub));
   const ok = real.filter(met);
   const fila = d => {
-    const ab = S.ui.indSuc === d.k;
-    let x = `<div class="ind tap" data-a="indSuc" data-i="${esc(d.k)}"><div class="row"><div class="n sp">${esc(d.n)}</div>${met(d) ? `<span class="pill ok">✓ cumplido</span>` : `<span class="pill mal">faltan ${fmtN(d.obj - d.cub)}</span>`}</div>
-      ${barra(d.cub, d.obj)}<div class="d"><span class="num">${fmtN(d.cub)} de ${fmtN(d.obj)}</span>${d.pct ? `<span>(${d.pct}% del padrón)</span>` : ''}<span class="sp"></span><span>${fmtP(d.premio)}</span></div>
-      ${d.dada ? `<div class="d">Dado por cumplido: ${esc(d.dada)}</div>` : ''}`;
+    const ab = S.ui.indSuc === d.k, falta = met(d) ? 0 : Math.max(0, d.obj - d.cub);
+    let x = `<div class="ind tap" data-a="indSuc" data-i="${esc(d.k)}"><div class="row"><span class="ico">${iconoInd(d.n)}</span><div class="n sp">${esc(d.n)}</div>${pillFalta(falta, um)}<span class="chev">${ab ? '▾' : '›'}</span></div>
+      ${barra(d.cub, d.obj, 0, um)}<div class="d"><span class="num">${fmtN(d.cub)} de ${fmtN(d.obj)} clientes</span>${d.pct ? `<span>(${d.pct}% del padrón)</span>` : ''}<span class="sp"></span><span>💰 ${fmtP(d.premio)}</span></div>
+      ${d.dada ? `<div class="d">✓ Dado por cumplido: ${esc(d.dada)}</div>` : ''}`;
     if (ab) {
-      x += `<table class="tb" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Tiene</th><th class="r">Objetivo</th></tr>` +
-        D.vendedores.map(v => { const vi = (v.inds || []).find(q => q.k === d.k) || {}; const okv = vi.obj > 0 && vi.cub >= vi.obj; return `<tr><td>${esc(titulo(v.nombre))}</td><td class="r num" style="color:${okv ? 'var(--ok)' : 'inherit'}">${fmtN(vi.cub)}</td><td class="r num">${fmtN(vi.obj)}</td></tr>`; }).join('') + `</table>`;
+      x += `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Tiene</th><th class="r">Objetivo</th><th class="r">Falta</th></tr>` +
+        D.vendedores.map(v => {
+          const vi = (v.inds || []).find(q => q.k === d.k) || {}; const obj = Number(vi.obj) || 0, cub = Number(vi.cub) || 0;
+          const fv = Math.max(0, obj - cub), st = obj > 0 ? estadoFalta(fv, FALTA_VEND) : 'ok';
+          const celda = st === 'ok' ? `<span class="fv ok">✓</span>` : `<span class="fv ${st === 'cerca' ? 'cerca' : 'mal'}">${fmtN(fv)}</span>`;
+          return `<tr><td>${esc(titulo(v.nombre))}</td><td class="r num">${fmtN(cub)}</td><td class="r num">${fmtN(obj)}</td><td class="r num">${celda}</td></tr>`;
+        }).join('') + `</table><div class="small muted" style="margin-top:6px">Falta de cada vendedor: <b style="color:var(--ok)">✓</b> cumplido · <b style="color:var(--cerca)">amarillo</b> ${FALTA_VEND} o menos · <b style="color:var(--mal)">rojo</b> más de ${FALTA_VEND}</div>`;
     }
     return x + `</div>`;
   };
-  if (pend.length) h += `<h3>Por cumplir (${pend.length})</h3><div class="card pl">${pend.map(fila).join('')}</div>`;
-  if (ok.length) h += `<h3>Cumplidos (${ok.length})</h3><div class="card pl">${ok.map(fila).join('')}</div>`;
-  h += `<p class="small muted" style="margin:6px 4px 16px">Tocá un indicador para ver cómo va cada vendedor.</p>`;
+  if (pend.length) h += `<h3>🎯 Por cumplir (${pend.length})</h3><div class="card pl">${pend.map(fila).join('')}</div>`;
+  if (ok.length) h += `<h3>✅ Cumplidos (${ok.length})</h3><div class="card pl">${ok.map(fila).join('')}</div>`;
+  h += `<p class="small muted" style="margin:6px 4px 16px">👆 Tocá un indicador para ver cuánto tiene y cuánto le falta a cada vendedor.</p>`;
   return h;
 }
 function sucVendedores(sc, D, avance) {
   const hoy = hoyISO();
   const l = D.vendedores.slice().sort((a, b) => b.cumplidos - a.cumplidos || b.premio - a.premio);
-  let h = '';
+  let h = `<div class="tip">👆 Tocá un vendedor para ver sus clientes y su avance.</div>`;
   l.forEach(v => {
     const M = ver('marcas/' + avance.mes + '/v/' + v.id) || {};
     const vis = Object.values(M.visitas || {}).filter(d => d === hoy).length;
     let conf = 0; Object.values(M.ventas || {}).forEach(o => conf += Object.keys(o || {}).length);
-    h += `<div class="card" data-a="abrirVend" data-v="${esc(v.id)}" style="cursor:pointer"><div class="row"><div class="sp"><b>${esc(titulo(v.nombre))}</b>
-      <div class="small muted">${fmtN(v.padron)} clientes · hoy ${pl(vis, 'visitado', 'visitados')}${conf ? ` · ${pl(conf, 'marca', 'marcas')}` : ''}</div></div>
-      <div style="text-align:right"><div class="num" style="font-weight:800">${v.cumplidos}/${v.totalInd}</div><div class="small" style="color:var(--ok);font-weight:700">${fmtP(v.premio)}</div></div><span class="muted">›</span></div>
-      <div style="margin-top:10px">${barra(v.cumplidos, v.totalInd)}</div></div>`;
+    h += `<div class="card" data-a="abrirVend" data-v="${esc(v.id)}" style="cursor:pointer"><div class="row"><div class="sp"><b>🧑‍💼 ${esc(titulo(v.nombre))}</b>
+      <div class="small muted">🏪 ${fmtN(v.padron)} clientes · 👣 hoy ${pl(vis, 'visitado', 'visitados')}${conf ? ` · ⏳ ${pl(conf, 'marca', 'marcas')}` : ''}</div></div>
+      <div style="text-align:right"><div class="num" style="font-weight:800">✅ ${v.cumplidos}/${v.totalInd}</div><div class="small" style="color:var(--ok);font-weight:700">💰 ${fmtP(v.premio)}</div></div><span class="chev">›</span></div>
+      <div style="margin-top:10px">${barra(v.cumplidos, v.totalInd, 0, 0)}</div></div>`;
   });
   return h || `<div class="card">${vacio('👥', 'No hay vendedores en esta sucursal')}</div>`;
 }
-// marcas "a confirmar" contra lo facturado, por vendedor
 function panelMarcas(lista, avance, agrupar) {
   let h = `<div class="aviso inf">Lo que los vendedores marcan como vendido queda <b>a confirmar</b> hasta que aparezca en la venta. Al publicar un avance nuevo se cruza solo: <b>facturado</b> si ya figura, <b>no figura</b> si pasó la fecha y no está.</div>`;
   let algo = false, grupoAnt = null;
   lista.forEach(v => {
     const V = ver('vendedores/' + v.id), M = ver('marcas/' + avance.mes + '/v/' + v.id);
-    if (agrupar && v.grupo !== grupoAnt) { grupoAnt = v.grupo; h += `<h3>${esc(titulo(v.grupo || ''))}</h3>`; }
+    if (agrupar && v.grupo !== grupoAnt) { grupoAnt = v.grupo; h += `<h3>${esc(v.grupo || '')}</h3>`; }
     if (V === undefined || M === undefined) { h += `<div class="card small muted">${esc(titulo(v.nombre))}: cargando…</div>`; return; }
     if (!V) return;
     const X = armar(V, M || {}, avance.fecha);
@@ -521,7 +570,7 @@ function vistaAdmin(sc, avance) {
   else if (!avance) h = sinAvance(true);
   else if (idx === undefined) h = cargando();
   else if (sc.tab === 'marcas') {
-    const l = []; (idx && idx.sucursales || []).forEach(s => (idx.vendedores || []).filter(v => v.sucursal === s.id).forEach(v => l.push({ id: v.id, nombre: v.nombre, grupo: s.corto })));
+    const l = []; (idx && idx.sucursales || []).forEach(s => (idx.vendedores || []).filter(v => v.sucursal === s.id).forEach(v => l.push({ id: v.id, nombre: v.nombre, grupo: nombreSuc(s.id, s) })));
     h = panelMarcas(l, avance, true);
   } else h = adminSucursales(idx, avance);
   return Object.assign(r, { cuerpo: h });
@@ -531,7 +580,7 @@ function adminSucursales(idx, avance) {
     <button class="btn chico sec" data-a="verComoMenu">👁 Ver como…</button></div>`;
   (idx && idx.sucursales || []).forEach(s => {
     const D = ver('sucursales/' + s.id);
-    h += `<div class="card" data-a="abrirSuc" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="sp"><b>${esc(titulo(s.corto))}</b>
+    h += `<div class="card" data-a="abrirSuc" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="sp"><b>${s.zona ? '🆕' : '🏢'} ${esc(nombreSuc(s.id, s))}</b>${s.zona ? ' <span class="small muted">(parte de Villa Ángela)</span>' : ''}
       <div class="small muted">${D ? `${fmtN(D.padron)} clientes · ${D.vendedores.length} vendedores` : 'cargando…'}</div></div>
       ${D ? `<div style="text-align:right"><div class="num" style="font-weight:800">${D.cumplidos}/${D.totalInd}</div><div class="small" style="color:var(--ok);font-weight:700">${fmtP(D.premioSup)}</div></div>` : ''}<span class="muted">›</span></div>
       ${D ? `<div style="margin-top:10px">${barra(D.cumplidos, D.totalInd)}</div>` : ''}</div>`;
@@ -549,7 +598,7 @@ function adminPublicar(avance, idx) {
     const misma = avance && avance.fecha === d.fecha, vieja = avance && d.fecha < avance.fecha;
     h += `<div class="card" style="background:var(--suave);box-shadow:none;margin-top:12px"><b>Avance al ${fDMA(d.fecha)}</b> · ${esc(mesNombre(d.mes))}
       <div class="small muted" style="margin-top:4px">${d.sucursales.length} sucursales · ${d.vendedores.length} vendedores · ${fmtN(nCli)} clientes · objetivos ${esc(d.objetivos || '')}<br>Archivo: ${esc(P.nombre)}${d.generado ? ' · armado el ' + fHora(d.generado) : ''}</div>
-      ${d.sucursales.map(s => `<div class="small" style="margin-top:6px">• ${esc(titulo(s.corto))}: ${s.cumplidos}/${s.totalInd} cumplidos · ${s.vendedores.length} vendedores</div>`).join('')}
+      ${d.sucursales.map(s => `<div class="small" style="margin-top:6px">• ${esc(nombreSuc(s.id, s))}: ${s.cumplidos}/${s.totalInd} cumplidos · ${s.vendedores.length} vendedores</div>`).join('')}
       ${misma ? `<div class="aviso" style="margin-top:10px">Ya hay publicado un avance al ${fDM(d.fecha)}: si publicás, lo reemplaza.</div>` : ''}
       ${vieja ? `<div class="aviso" style="margin-top:10px">Ojo: este avance (${fDM(d.fecha)}) es <b>más viejo</b> que el publicado (${fDM(avance.fecha)}).</div>` : ''}
       ${avance && avance.mes !== d.mes ? `<div class="aviso inf" style="margin-top:10px">Cambia el mes (${esc(mesNombre(d.mes))}): las marcas "a confirmar" arrancan de cero.</div>` : ''}
@@ -569,8 +618,8 @@ function adminUsuarios(idx) {
   }
   if (us === undefined) return h + cargando();
   const lista = (us || []).slice().sort((a, b) => (a.data.rol || '').localeCompare(b.data.rol || '') || String(a.data.nombre || '').localeCompare(String(b.data.nombre || '')));
-  const vendN = id => { const v = (idx && idx.vendedores || []).find(x => x.id === id); return v ? titulo(v.nombre) + ' · ' + titulo(v.sucursalNombre) : (id || '—'); };
-  const sucN = id => { const s = (idx && idx.sucursales || []).find(x => x.id === id); return s ? titulo(s.corto) : id; };
+  const vendN = id => { const v = (idx && idx.vendedores || []).find(x => x.id === id); return v ? titulo(v.nombre) + ' · ' + nombreSuc(v.sucursal) : (id || '—'); };
+  const sucN = id => { const s = (idx && idx.sucursales || []).find(x => x.id === id); return s ? nombreSuc(s.id, s) : id; };
   h += `<h3>Usuarios (${lista.length})</h3>`;
   if (!lista.length) h += `<div class="card">${vacio('👤', 'Todavía no agregaste usuarios')}</div>`;
   else h += `<div class="card pl"><table class="tb">${lista.map(u => {
@@ -579,7 +628,7 @@ function adminUsuarios(idx) {
   }).join('')}</table></div>`;
   const conCuenta = new Set(lista.filter(u => u.data.rol === 'vendedor').map(u => u.data.vendedor));
   const falta = (idx && idx.vendedores || []).filter(v => !conCuenta.has(v.id));
-  if (falta.length) h += `<h3>Vendedores sin acceso (${falta.length})</h3><div class="card pl"><table class="tb">${falta.map(v => `<tr><td>${esc(titulo(v.nombre))}<div class="small muted">${esc(titulo(v.sucursalNombre))}</div></td><td class="r"><button class="btn chico sec" data-a="nuevoUsr" data-v="${esc(v.id)}">Dar acceso</button></td></tr>`).join('')}</table></div>`;
+  if (falta.length) h += `<h3>Vendedores sin acceso (${falta.length})</h3><div class="card pl"><table class="tb">${falta.map(v => `<tr><td>${esc(titulo(v.nombre))}<div class="small muted">${esc(nombreSuc(v.sucursal))}</div></td><td class="r"><button class="btn chico sec" data-a="nuevoUsr" data-v="${esc(v.id)}">Dar acceso</button></td></tr>`).join('')}</table></div>`;
   return h;
 }
 function claveNueva() { const a = 'abcdefghjkmnpqrstuvwxyz', n = '23456789'; let s = ''; for (let i = 0; i < 4; i++) s += a[Math.floor(Math.random() * a.length)]; for (let i = 0; i < 4; i++) s += n[Math.floor(Math.random() * n.length)]; return s; }
@@ -589,8 +638,8 @@ function hojaUsuario() {
   const nuevo = F.modo === 'nuevo';
   let h = `<h2>${nuevo ? 'Nuevo usuario' : F.modo === 'habilitar' ? 'Habilitar acceso' : 'Editar usuario'}</h2>
     <label class="lb">Rol</label><div class="chips">${['vendedor', 'supervisor', 'admin'].map(r => `<button class="chip ${F.rol === r ? 'on' : ''}" data-a="fRol" data-r="${r}">${ROLES[r]}</button>`).join('')}</div>`;
-  if (F.rol === 'vendedor') h += `<label class="lb" for="fv">¿Qué vendedor es?</label><select class="tx" id="fv" data-f="vendedor"><option value="">Elegí…</option>${sucs.map(s => `<optgroup label="${esc(titulo(s.corto))}">${vends.filter(v => v.sucursal === s.id).map(v => `<option value="${esc(v.id)}" ${F.vendedor === v.id ? 'selected' : ''}>${esc(titulo(v.nombre))}</option>`).join('')}</optgroup>`).join('')}</select>`;
-  if (F.rol === 'supervisor') h += `<label class="lb">Sucursales que ve</label>${sucs.map(s => `<label class="cbx"><input type="checkbox" data-fs="${esc(s.id)}" ${(F.sucursales || []).includes(s.id) ? 'checked' : ''}>${esc(titulo(s.corto))}</label>`).join('')}`;
+  if (F.rol === 'vendedor') h += `<label class="lb" for="fv">¿Qué vendedor es?</label><select class="tx" id="fv" data-f="vendedor"><option value="">Elegí…</option>${sucs.map(s => `<optgroup label="${esc(nombreSuc(s.id, s))}">${vends.filter(v => v.sucursal === s.id).map(v => `<option value="${esc(v.id)}" ${F.vendedor === v.id ? 'selected' : ''}>${esc(titulo(v.nombre))}</option>`).join('')}</optgroup>`).join('')}</select>`;
+  if (F.rol === 'supervisor') h += `<label class="lb">Sucursales que ve</label>${sucs.filter(s => !s.zona).map(s => `<label class="cbx"><input type="checkbox" data-fs="${esc(s.id)}" ${(F.sucursales || []).includes(s.id) ? 'checked' : ''}>${esc(nombreSuc(s.id, s))}${zonasDe(idx, s).length > 1 ? ' <span class="small muted">(con la Zona Nueva)</span>' : ''}</label>`).join('')}`;
   if (F.rol === 'admin') h += `<p class="small muted">Ve y modifica todo, igual que vos.</p>`;
   h += `<label class="lb" for="fn">Nombre</label><input class="tx" id="fn" data-f="nombre" value="${esc(F.nombre)}">
     <label class="lb" for="fe">Mail</label><input class="tx" id="fe" type="email" inputmode="email" data-f="email" value="${esc(F.email)}" ${nuevo ? '' : 'disabled'}>`;
@@ -615,20 +664,45 @@ function hojaMenu() {
     ${admin && S.verComo ? `<button class="op" data-a="salirVerComo"><span class="ic">↩️</span>Volver a administración</button>` : ''}
     ${admin && S.verComo && S.verComo.tipo === 'vend' ? `<button class="op" data-a="borrarPrueba"><span class="ic">🧹</span>Borrar mis marcas de prueba</button>` : ''}
     ${standalone ? '' : `<button class="op" data-a="instalar"><span class="ic">📲</span>Instalar la app en este celular</button>`}
+    <button class="op" data-a="guia"><span class="ic">❓</span>Cómo se usa la app</button>
     <button class="op" data-a="recargar"><span class="ic">🔄</span>Actualizar</button>
     <button class="op" data-a="miClave"><span class="ic">🔑</span>Cambiar mi clave</button>
     <button class="op" data-a="salir"><span class="ic">🚪</span>Salir</button>
     <div class="small muted" style="text-align:center;margin-top:12px">Coberturas ACTION · versión ${esc(VERSION_APP)}</div>`;
 }
+function zonasDe(idx, s) { // el supervisor de Villa Ángela también ve la Zona Nueva (es parte de esa sucursal)
+  const l = [s.id]; if (String(s.id).includes('villa_angela')) (idx.sucursales || []).filter(z => z.zona).forEach(z => l.push(z.id)); return l;
+}
 function hojaVerComo() {
   const idx = S.docs['admin/indice'];
   if (!idx) return `<h2>Ver como…</h2>${vacio('🗓️', 'Primero publicá un avance')}`;
   let h = `<h2>Ver como…</h2><p class="small muted" style="margin-top:-6px">Ves la app igual que esa persona. Si marcás algo como vendedor, queda como prueba: no lo ve nadie más.</p>`;
+  idx.sucursales.filter(s => !s.zona).forEach(s => {
+    const l = zonasDe(idx, s);
+    h += `<button class="op" data-a="verComo" data-t="suc" data-i="${esc(s.id)}" data-l="${esc(l.join(','))}" data-n="Supervisor de ${esc(nombreSuc(s.id, s))}"><span class="ic">🏢</span>Supervisor de ${esc(nombreSuc(s.id, s))}${l.length > 1 ? ' (zona vieja y nueva)' : ''}</button>`;
+  });
   idx.sucursales.forEach(s => {
-    h += `<h3>${esc(titulo(s.corto))}</h3><button class="op" data-a="verComo" data-t="suc" data-i="${esc(s.id)}" data-n="Supervisor ${esc(titulo(s.corto))}"><span class="ic">🏢</span>Supervisor de ${esc(titulo(s.corto))}</button>`;
+    h += `<h3>${esc(nombreSuc(s.id, s))}</h3>`;
     idx.vendedores.filter(v => v.sucursal === s.id).forEach(v => { h += `<button class="op" data-a="verComo" data-t="vend" data-i="${esc(v.id)}" data-n="${esc(titulo(v.nombre))}"><span class="ic">🧑‍💼</span>${esc(titulo(v.nombre))}</button>`; });
   });
   return h;
+}
+function hojaGuia(rol, varias) {
+  const pasos = rol === 'supervisor' ? [
+    varias ? ['🏠🆕', 'Elegí la zona', 'Arriba de todo elegís qué mirar: zona vieja o zona nueva. Cada una muestra sus indicadores, sus vendedores y lo que cobrás ahí.'] : null,
+    ['🏢', 'Indicadores', 'Cada indicador tiene su semáforo: 🟢 cumplido · 🟡 falta poco · 🔴 falta más.'],
+    ['👆', 'Cada vendedor', 'Tocá un indicador y ves cuánto tiene, el objetivo y cuánto le falta a cada vendedor.'],
+    ['👥', 'Vendedores', 'En «Vendedores» ves el avance y el premio de cada uno. Tocá uno para ver sus clientes.'],
+    ['⏳', 'A confirmar', 'Lo que los vendedores marcan como vendido. Cuando aparece en la venta, pasa a ✅ facturado.']
+  ] : [
+    ['📅', 'Mi día', 'Te muestra los clientes de tus rutas de hoy. Arriba podés elegir otro día.'],
+    ['👆', 'Tocá un cliente', 'Vas a ver lo que le falta vender 🛒 y lo que ya tiene ✅.'],
+    ['✅', '¿Le vendiste?', 'Tocá «Lo vendí». Queda ⏳ a confirmar hasta que aparezca en la venta.'],
+    ['👣', 'La visita', 'Tocá el círculo ✓ de la izquierda cuando pasás por el cliente.'],
+    ['🏆', 'Mi avance', 'Mirá cuántos indicadores cumpliste y cuánto vas ganando. 🟢 cumplido · 🟡 te falta poco · 🔴 te falta más. Tocá uno para ver a qué clientes les falta.']
+  ];
+  return `<h2>👋 Cómo se usa la app</h2>` + pasos.filter(Boolean).map(([ic, t, d], i) => `<div class="paso"><div class="pic">${ic}</div><div><b>${i + 1}. ${esc(t)}</b><div class="small muted" style="margin-top:2px">${esc(d)}</div></div></div>`).join('') +
+    `<button class="btn blk" style="margin-top:14px" data-a="guiaOk" data-r="${esc(rol)}">¡Entendido!</button>`;
 }
 function hojaInstalar() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
@@ -667,6 +741,8 @@ const ACC = {
   },
   salir: async () => { cerrarHoja(); S.verComo = null; S.base = null; S.pila = []; S.solicitado = false; await api.salir(); },
   menu: () => abrirHoja(hojaMenu),
+  guia: () => { const sc = pantallaActual(); const rol = sc && sc.tipo === 'suc' ? 'supervisor' : 'vendedor'; abrirHoja(() => hojaGuia(rol, sc && sc.lista && sc.lista.length > 1)); },
+  guiaOk: d => { try { localStorage.setItem('cob_guia1_' + (d.r || 'vendedor'), '1'); } catch (_) { } cerrarHoja(); },
   cerrarHoja: () => cerrarHoja(),
   async miClave() { cerrarHoja(); try { await api.resetClave(S.user.email); toast('Te mandamos un mail para elegir una clave nueva.'); } catch (e) { toast(msgErr(e)); } },
   instalar: async () => {
@@ -704,7 +780,7 @@ const ACC = {
   indSuc: d => { S.ui.indSuc = S.ui.indSuc === d.i ? null : d.i; pintar(); },
   marcasAb: d => { S.ui.marcasAb = S.ui.marcasAb === d.v ? null : d.v; pintar(); },
   verComoMenu: () => { ver('admin/indice'); abrirHoja(hojaVerComo); },
-  verComo: d => { S.verComo = { tipo: d.t, id: d.i, nombre: d.n }; reiniciarUI(); cerrarHoja(); window.scrollTo(0, 0); pintar(); },
+  verComo: d => { S.verComo = { tipo: d.t, id: d.i, nombre: d.n, lista: d.l ? String(d.l).split(',') : null }; reiniciarUI(); cerrarHoja(); window.scrollTo(0, 0); pintar(); },
   salirVerComo: () => { S.verComo = null; reiniciarUI(); cerrarHoja(); window.scrollTo(0, 0); pintar(); },
   async borrarPrueba() {
     const av = S.docs['publico/avance']; if (!av || !S.verComo) return;
@@ -755,7 +831,9 @@ const ACC = {
     const idx = S.docs['admin/indice'] || {};
     let nombre = String(F.nombre || '').trim();
     if (!nombre && F.rol === 'vendedor') { const v = (idx.vendedores || []).find(x => x.id === F.vendedor); nombre = v ? titulo(v.nombre) : ''; }
-    const perfil = { email, nombre, rol: F.rol, vendedor: F.rol === 'vendedor' ? F.vendedor : null, sucursales: F.rol === 'supervisor' ? F.sucursales : [], activo: F.activo !== false, t: AHORA };
+    let sucs = [];
+    if (F.rol === 'supervisor') { const set = new Set(); (F.sucursales || []).forEach(id => { const s = (idx.sucursales || []).find(x => x.id === id); (s && !s.zona ? zonasDe(idx, s) : [id]).forEach(z => set.add(z)); }); sucs = [...set]; }
+    const perfil = { email, nombre, rol: F.rol, vendedor: F.rol === 'vendedor' ? F.vendedor : null, sucursales: sucs, activo: F.activo !== false, t: AHORA };
     F.busy = true; pintarHoja();
     try {
       let uid = F.uid;
@@ -840,7 +918,7 @@ function eventos() {
   catch (e) { $('#app').innerHTML = `<div class="acceso"><h1>No se pudo abrir</h1><p class="muted">${esc(e.message)}</p><button class="btn" data-a="recargar">Reintentar</button></div>`; return; }
   api.onAuth(u => {
     if (!u) { soltarTodo(); S.user = null; S.base = null; S.pila = []; S.verComo = null; }
-    else if (!S.user || S.user.uid !== u.uid) { soltarTodo(); S.user = u; S.base = null; S.pila = []; S.verComo = null; S.solicitado = false; reiniciarUI(); }
+    else if (!S.user || S.user.uid !== u.uid) { soltarTodo(); S.user = u; S.base = null; S.pila = []; S.verComo = null; S.solicitado = false; S.guiaVista = false; reiniciarUI(); }
     pintar();
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && !window.__crearMock) {

@@ -16,13 +16,13 @@
 :root{
   --rojo:#D71F2B; --rojo2:#B5141F; --tinta:#1E1B18; --gris:#6B6560; --gris2:#9A948E;
   --fondo:#F4F2EF; --card:#FFFFFF; --linea:#E7E2DC; --suave:#F8F6F3;
-  --ok:#1E8150; --okbg:#E3F3E9; --conf:#A35F00; --confbg:#FFF0D2; --mal:#BF3129; --malbg:#FBE5E2;
+  --ok:#1E8150; --okbg:#E3F3E9; --conf:#1D5FBF; --confbg:#E3EDFC; --mal:#BF3129; --malbg:#FBE5E2; --cerca:#875900; --cercabg:#FFEDB0;
   --info:#5B6B7A; --infobg:#EBEFF3; --sombra:0 1px 2px rgba(30,27,24,.06),0 2px 10px rgba(30,27,24,.05);
   --r:14px; --nav:64px;
 }
 @media (prefers-color-scheme:dark){
   :root{ --tinta:#F2EFEB; --gris:#B4ADA6; --gris2:#8C857E; --fondo:#151312; --card:#211E1C; --linea:#35302C; --suave:#1B1917;
-    --ok:#5BC48A; --okbg:#173325; --conf:#F0B04A; --confbg:#3A2A0E; --mal:#F07A70; --malbg:#3D1D1A; --info:#A9B7C4; --infobg:#232A31;
+    --ok:#5BC48A; --okbg:#173325; --conf:#8DB8FF; --confbg:#1B2A47; --mal:#F07A70; --malbg:#3D1D1A; --cerca:#F3C34B; --cercabg:#3A2E0B; --info:#A9B7C4; --infobg:#232A31;
     --sombra:0 1px 2px rgba(0,0,0,.4); }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -160,6 +160,46 @@ label.lb{display:block;font-size:13px;font-weight:600;color:var(--gris);margin:1
 .mensaje{white-space:pre-wrap;background:var(--suave);border:1px solid var(--linea);border-radius:12px;padding:12px;font-size:14px}
 .cbx{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:15px}
 .cbx input{width:20px;height:20px;accent-color:var(--rojo)}
+/* v1.2: más visual y simple */
+.bar i.cerca{background:#E2A300}
+.bar i.cf{background:repeating-linear-gradient(45deg,var(--conf),var(--conf) 4px,#8FB3EE 4px,#8FB3EE 8px);opacity:.85}
+.pill.cerca{background:var(--cercabg);color:var(--cerca)}
+.nav button .ic{filter:none;opacity:.5}
+.nav button.on .ic{opacity:1}
+.kpi .ico{font-size:22px;line-height:1;margin-bottom:4px}
+.hoy-t{font-size:18px;font-weight:800}
+.tip{background:var(--card);border:1px dashed var(--linea);border-radius:12px;padding:9px 12px;font-size:13.5px;margin:0 0 10px;color:var(--gris)}
+.cli.ab{box-shadow:0 0 0 2px var(--rojo)}
+.cli .vis{width:48px;height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--gris2)}
+.cli .vis .vck{font-size:18px;line-height:1;color:var(--linea);font-weight:800}
+.cli .vis .vtx{font-size:9.5px;font-weight:700;line-height:1.1;color:var(--gris2)}
+.cli .vis.si .vck,.cli .vis.si .vtx{color:#fff}
+.cli .pl{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.chev{color:var(--gris2);font-size:18px;margin-left:2px;flex:none}
+.sec-t{font-weight:800;font-size:13.5px;margin:14px 0 2px}
+.it .ico,.ind .ico{font-size:20px;width:26px;text-align:center;flex:none}
+.tic{border:0;background:var(--ok);color:#fff;padding:9px 12px;border-radius:12px}
+.tic.cf{background:var(--confbg);color:var(--conf)}
+.tic.mal{background:var(--malbg);color:var(--mal)}
+.fiesta{background:var(--okbg);color:var(--ok);border-radius:12px;padding:10px 12px;font-weight:700;margin:10px 0}
+.btn.okb{background:var(--ok);color:#fff}
+.card.premio .big{font-size:40px;line-height:1}
+.card.premio .pm{font-size:30px;font-weight:800;color:var(--ok);letter-spacing:-.4px;line-height:1.1}
+.aviso.az{background:var(--confbg);color:var(--conf)}
+.zonas{display:flex;gap:8px;margin-bottom:12px}
+.zona{flex:1;min-width:0;border:2px solid var(--linea);background:var(--card);border-radius:14px;padding:10px 11px;text-align:left;display:flex;flex-direction:column;gap:3px;color:var(--tinta)}
+.zona.on{border-color:var(--rojo);box-shadow:0 0 0 3px rgba(215,31,43,.12)}
+.zona .zt{font-weight:800;font-size:15px}
+.zona .zs{font-size:12px;color:var(--gris)}
+.tb.vt td,.tb.vt th{padding:8px 7px}
+.fv{display:inline-block;min-width:34px;text-align:center;border-radius:8px;padding:2px 6px;font-weight:800}
+.fv.ok{background:var(--okbg);color:var(--ok)}
+.fv.cerca{background:var(--cercabg);color:var(--cerca)}
+.fv.mal{background:var(--malbg);color:var(--mal)}
+.paso{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-bottom:1px solid var(--linea)}
+.cumpl{margin-top:8px;font-size:14.5px}
+.cumpl b{font-size:16px;white-space:nowrap}
+.paso .pic{font-size:30px;width:46px;text-align:center;flex:none;line-height:1.1}
 </style>
 </head>
 <body>
