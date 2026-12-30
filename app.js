@@ -122,7 +122,7 @@ function verCol(path) {
   }
   return S.docs[k];
 }
-function reiniciarUI() { Object.assign(S.ui, { q: '', filtro: 'todos', filtroInd: null, dia: null, abierto: null, indSuc: null, marcasAb: null, pub: null }); }
+function reiniciarUI() { Object.assign(S.ui, { q: '', filtro: 'todos', filtroInd: null, dia: null, abierto: null, indSuc: null, marcasAb: null, pub: null, pos: null, ficha: null, hist: null }); }
 function reintentarErrores() {
   const ks = Object.keys(S.errs); if (!ks.length) return;
   ks.forEach(k => { const u = subs.get(k); if (u) { try { u(); } catch (_) { } subs.delete(k); } delete S.errs[k]; delete S.docs[k]; });
@@ -198,7 +198,7 @@ function vista() {
 
   const sc = S.pila.length ? S.pila[S.pila.length - 1] : S.base;
   if (!admin && avance && !S.guiaVista) {
-    S.guiaVista = true; let visto = false; try { visto = localStorage.getItem('cob_guia1_' + perfil.rol) === '1'; } catch (_) { }
+    S.guiaVista = true; let visto = false; try { visto = localStorage.getItem('cob_guia2_' + perfil.rol) === '1'; } catch (_) { }
     if (!visto) setTimeout(() => { if (!hoja) abrirHoja(() => hojaGuia(perfil.rol, S.base && S.base.lista && S.base.lista.length > 1)); }, 700);
   }
   let r;
@@ -224,7 +224,7 @@ function marco(r, sc, avance, admin) {
   const pendientes = mp && S.meta[mp] && S.meta[mp].pend;
   const estado = !S.online ? `<span class="pto off"></span><span>Sin señal: lo que marques se guarda y se envía solo cuando vuelva.</span>`
     : (pendientes ? `<span class="pto off"></span><span>Enviando marcas…</span>`
-      : `<span class="pto"></span><span>${avance ? `Datos al <b>${fDM(avance.fecha)}</b> · ${esc(mesNombre(avance.mes))}` : 'Conectado'}</span>`);
+      : `<span class="pto"></span><span>${sc.area === 'ven' && S.docs['publico/ventas'] ? (P => `Ventas de <b>${esc(P.periodo)}</b>${P.hasta ? ' · al ' + fDM(P.hasta) : ''}`)(S.docs['publico/ventas']) : sc.area === 'hist' ? 'Meses anteriores' : avance ? `Datos al <b>${fDM(avance.fecha)}</b> · ${esc(mesNombre(avance.mes))}` : 'Conectado'}</span>`);
   banda += `<div class="banda">${estado}${avance ? '<button class="bpdf" data-a="pdfMenu">📄 PDF</button>' : ''}</div>`;
   const tabs = nav ? `<nav class="nav">${nav.map(([id, ic, tx]) => `<button class="${sc.tab === id ? 'on' : ''}" data-a="tab" data-t="${id}"><span class="ic">${ic}</span>${tx}</button>`).join('')}</nav>` : '';
   return `<header class="top">${atras ? `<button class="ib" data-a="atras" aria-label="Volver">←</button>` : `<img class="tlogo" src="icons/logo-action-blanco.png" alt="ACTION SAS">`}
@@ -292,12 +292,33 @@ function armar(V, M, fecha) {
   const porCod = new Map(cli.map(c => [c.c, c]));
   return { inds, cli, porCod, porInd, fecha };
 }
+function navVend(sc) {
+  const l = sc.modo === 'lectura';
+  if (sc.area === 'ven') return [['mv', '💵', l ? 'Sus ventas' : 'Mis ventas'], ['obj', '🎯', l ? 'Su objetivo' : 'Mi objetivo']];
+  if (sc.area === 'hist') return null;
+  return [['dia', '📅', 'Mi día'], ['cli', '👥', l ? 'Clientes' : 'Mis clientes'], ['av', '🏆', l ? 'Avance' : 'Mi avance']];
+}
 function vistaVend(sc, avance) {
+  const r = sc.area === 'ven' || sc.area === 'hist' ? vistaVendVentas(sc, avance) : vistaVendCob(sc, avance);
+  r.cuerpo = selector(sc) + (sc.area ? '' : avisoMes(avance)) + r.cuerpo; return r;
+}
+// a principio de mes las ventas ya son del mes nuevo y las coberturas todavía del anterior
+function avisoMes(avance) {
+  const P = ver('publico/ventas'); if (!P || !avance || P.mes <= avance.mes) return '';
+  return `<div class="aviso inf">🗓️ Estas coberturas son del <b>cierre de ${esc(mesNombre(avance.mes))}</b>. Las de ${esc(mesNombre(P.mes))} aparecen con el primer avance del mes.</div>`;
+}
+function vistaVendVentas(sc, avance) {
+  const V = ver('vendedores/' + sc.id), D = S.docs['ventas/' + sucDe(sc.id)], f = D && D.filas.find(x => x.vid === sc.id), n = (V && V.nombre) || (f && f.nombre);
+  const r = { titulo: n ? titulo(n) : 'Vendedor', sub: nombreSuc(sucDe(sc.id)) + (sc.modo === 'lectura' ? ' · solo lectura' : ''), nav: navVend(sc) };
+  r.cuerpo = sc.area === 'hist' ? historial('histVend/' + sc.id + '/m', false) : sc.tab === 'obj' ? vendFicha(sc) : vendVentas(sc, V, avance);
+  return r;
+}
+function vistaVendCob(sc, avance) {
   const V = ver('vendedores/' + sc.id);
   const mp = marcasPath(sc, avance);
   const M = ver(mp);
   const tit = { titulo: V ? titulo(V.nombre) : 'Vendedor', sub: V ? nombreSuc(V.sucursal) : '' };
-  const nav = [['dia', '📅', 'Mi día'], ['cli', '👥', sc.modo === 'lectura' ? 'Clientes' : 'Mis clientes'], ['av', '🏆', sc.modo === 'lectura' ? 'Avance' : 'Mi avance']];
+  const nav = navVend(sc);
   if (S.errs['vendedores/' + sc.id]) return Object.assign(tit, { cuerpo: `<div class="card">${vacio('🔒', 'No se pudo abrir la cartera', esc(msgErr({ code: S.errs['vendedores/' + sc.id] })))}</div>`, nav: null });
   if (V === undefined) return Object.assign(tit, { cuerpo: cargando('Cargando la cartera…'), nav });
   if (!V) return Object.assign(tit, { cuerpo: `<div class="card">${vacio('🔎', 'No está tu cartera en el último avance', 'Avisale a administración para que lo revise.')}</div>`, nav: null });
@@ -306,7 +327,7 @@ function vistaVend(sc, avance) {
   if (sc.modo === 'lectura') tit.sub = (tit.sub ? tit.sub + ' · ' : '') + 'solo lectura';
   let cuerpo = '';
   if (V.fecha && V.fecha !== avance.fecha) cuerpo += `<div class="aviso inf">Esta cartera es del avance al ${fDM(V.fecha)}.</div>`;
-  if (sc.tab === 'av') cuerpo += vendAvance(sc, V, X);
+  if (sc.tab === 'av') cuerpo += totalVend(sc, V, avance) + vendAvance(sc, V, X);
   else if (sc.tab === 'cli') cuerpo += vendClientes(sc, V, X);
   else cuerpo += vendDia(sc, V, X);
   return Object.assign(tit, { cuerpo, nav });
@@ -437,7 +458,7 @@ function vendAvance(sc, V, X) {
   const totConf = real.reduce((n, d) => n + d.cf, 0);
   const maxPremio = real.reduce((n, d) => n + (Number(d.premio) || 0), 0);
   let h = `<div class="card premio"><div class="row"><div class="big">🏆</div><div class="sp">
-      <div class="small muted">${yo ? 'Premio que vas ganando' : 'Premio que va ganando'}</div>
+      <div class="small muted">${yo ? 'Por coberturas vas ganando' : 'Por coberturas va ganando'}</div>
       <div class="pm num">${fmtP(V.premio)}</div>
       ${maxPremio ? `<div class="small muted">Si cumple${yo ? 's' : ''} todos: ${fmtP(maxPremio)}</div>` : ''}</div></div>
     <div style="margin-top:12px">${barra(V.cumplidos, V.totalInd, 0, 0)}</div>
@@ -464,27 +485,36 @@ function vendAvance(sc, V, X) {
 function vistaSuc(sc, avance) {
   const D = sc.id ? ver('sucursales/' + sc.id) : null;
   const r = { titulo: nombreSuc(sc.id, D), sub: sc.modo === 'prueba' ? 'Vista de supervisor' : (sc.modo === 'admin' ? 'Sucursal' : 'Supervisor') };
-  const nav = [['suc', '🏢', sc.lista && sc.lista.length > 1 ? 'Zona' : 'Sucursal'], ['vends', '👥', 'Vendedores'], ['marcas', '⏳', 'A confirmar']];
+  const nav = sc.area === 'hist' ? null : sc.area === 'ven' ? [['sv', '💵', 'Ventas'], ['sf', '🎯', 'Objetivos'], ['st', '💰', 'Totales']] : [['suc', '🏢', sc.lista && sc.lista.length > 1 ? 'Zona' : 'Sucursal'], ['vends', '👥', 'Vendedores'], ['marcas', '⏳', 'A confirmar']];
   if (!sc.id) return Object.assign(r, { cuerpo: `<div class="card">${vacio('🏢', 'No tenés sucursales asignadas', 'Avisale a administración.')}</div>`, nav: null });
-  let h = '';
+  let h = selector(sc);
   if (sc.lista && sc.lista.length > 1) {
-    let tot = 0, todas = true;
-    h += `<div class="zonas">${sc.lista.map(id => { const d = ver('sucursales/' + id); if (d) tot += Number(d.premioSup) || 0; else todas = false;
-      return `<button class="zona ${id === sc.id ? 'on' : ''}" data-a="cambiarSuc" data-s="${esc(id)}"><span class="zt">${String(id).startsWith('zn_') ? '🆕' : '🏠'} ${esc(nombreZona(id, sc.lista))}</span><span class="zs">${d ? `✅ ${d.cumplidos}/${d.totalInd} · 💰 ${fmtP(d.premioSup)}` : '…'}</span></button>`; }).join('')}</div>`;
-    if (todas) h += `<div class="small" style="margin:-4px 4px 12px">💰 Entre las ${sc.lista.length} zonas ${sc.modo === 'propio' ? 'vas cobrando' : 'va cobrando'} <b>${fmtP(tot)}</b>. Tocá una zona para ver su información.</div>`;
+    let tot = 0, todas = true; const ven = sc.area === 'ven', his = sc.area === 'hist';
+    h += `<div class="zonas">${sc.lista.map(id => {
+      let t = '';
+      if (!his) {
+        const d = ver((ven ? 'ventas/' : 'sucursales/') + id), u = ven ? ver('ventasSup/' + id) : d;
+        if (d && u) { const c = Number(ven ? u.total : u.premioSup) || 0; tot += c; t = ven ? `📈 ${d.objetivo > 0 ? pctV(d.avance) : 'sin objetivo'} · 💰 ${plata(c)}` : `✅ ${d.cumplidos}/${d.totalInd} · 💰 ${fmtP(c)}`; } else { todas = false; t = '…'; }
+      }
+      return `<button class="zona ${id === sc.id ? 'on' : ''}" data-a="cambiarSuc" data-s="${esc(id)}"><span class="zt">${String(id).startsWith('zn_') ? '🆕' : '🏠'} ${esc(nombreZona(id, sc.lista))}</span>${t ? `<span class="zs">${t}</span>` : ''}</button>`;
+    }).join('')}</div>`;
+    if (todas && !his) h += `<div class="small" style="margin:-4px 4px 12px">💰 Por ${ven ? 'ventas' : 'coberturas'}, entre las ${sc.lista.length} zonas ${sc.modo === 'propio' ? 'vas cobrando' : 'va cobrando'} <b>${plata(tot)}</b>. Tocá una zona para ver su información.</div>`;
   }
+  if (sc.area === 'hist') return Object.assign(r, { cuerpo: h + historial('histSuc/' + sc.id + '/m', true), nav });
+  if (sc.area === 'ven') return Object.assign(r, { cuerpo: h + (sc.tab === 'sf' ? sucFichas(sc) : sc.tab === 'st' ? sucTotales(sc, avance) : sucVentas(sc, avance)), nav });
+  h += avisoMes(avance);
   if (S.errs['sucursales/' + sc.id]) return Object.assign(r, { cuerpo: h + `<div class="card">${vacio('🔒', 'No se pudo abrir la sucursal', esc(msgErr({ code: S.errs['sucursales/' + sc.id] })))}</div>`, nav: null });
   if (D === undefined) return Object.assign(r, { cuerpo: h + cargando(), nav });
   if (!D) return Object.assign(r, { cuerpo: h + `<div class="card">${vacio('🔎', 'Esta sucursal no está en el último avance')}</div>`, nav });
   if (sc.tab === 'vends') h += sucVendedores(sc, D, avance);
   else if (sc.tab === 'marcas') h += panelMarcas(D.vendedores.map(v => ({ id: v.id, nombre: v.nombre })), avance);
-  else h += sucResumen(sc, D);
+  else h += totalSup(sc, avance) + sucResumen(sc, D);
   return Object.assign(r, { cuerpo: h, nav });
 }
 function sucResumen(sc, D) {
   const um = umbralSuc(D);
   let h = `<div class="card premio"><div class="row"><div class="big">💰</div><div class="sp">
-      <div class="small muted">Premio del supervisor${sc.lista && sc.lista.length > 1 ? ' en esta zona' : ''}</div>
+      <div class="small muted">${sc.modo === 'propio' ? 'Por coberturas vas cobrando' : 'El supervisor cobra por coberturas'}${sc.lista && sc.lista.length > 1 ? ' en esta zona' : ''}</div>
       <div class="pm num">${fmtP(D.premioSup)}</div></div></div>
     <div style="margin-top:12px">${barra(D.cumplidos, D.totalInd, 0, 0)}</div>
     <div class="cumpl"><b class="num">✅ ${D.cumplidos} de ${D.totalInd}</b> indicadores cumplidos</div><div class="small muted">🏪 ${fmtN(D.padron)} clientes · 👥 ${D.vendedores.length} vendedores</div></div>`;
@@ -559,6 +589,219 @@ function panelMarcas(lista, avance, agrupar) {
   return h;
 }
 
+/* ============================ ventas (objetivo en ventas) ============================ */
+// Datos exportados desde Objetivos de Ventas. ventas/<suc>: lo que ven todos los de la sucursal.
+// ventasSup/<suc>: lo que cobra el supervisor (los vendedores no lo pueden leer). fichas/<vendedor>: objetivo del mes.
+const AREAS = [['cob', '🥤', 'Coberturas'], ['ven', '💵', 'Ventas'], ['hist', '🗓️', 'Historial']];
+function selector(sc) {
+  return `<div class="areas">${AREAS.map(([k, ic, t]) => `<button class="${(sc.area || 'cob') === k ? 'on' : ''}" data-a="area" data-k="${k}"><span>${ic}</span>${t}</button>`).join('')}</div>`;
+}
+const sucDe = vid => String(vid || '').split('__')[0];
+const pctV = v => (isFinite(v) ? v * 100 : 0).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+const plata = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-AR');
+const plataM = n => { n = Number(n) || 0; return n >= 1e6 ? '$' + (n / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' M' : plata(n); };
+const puesto = p => p === 0 ? '🥇' : p === 1 ? '🥈' : p === 2 ? '🥉' : `<span class="pto-n">${p + 1}º</span>`;
+// mismo criterio de color que la imagen: verde si llegó, amarillo si va al ritmo del mes, rojo si va atrasado
+function estV(av, ideal) { return av >= 1 ? 'ok' : (av >= ideal * .95 ? 'cerca' : 'mal'); }
+function pillV(av, ideal, obj) { if (!(obj > 0)) return `<span class="pill gr">sin objetivo</span>`; const e = estV(av, ideal); return `<span class="pill ${e}">${e === 'ok' ? '🟢' : e === 'cerca' ? '🟡' : '🔴'} ${pctV(av)}</span>`; }
+function barraV(av, ideal) {
+  const e = estV(av, ideal);
+  return `<div class="bar gr"><i class="${e === 'ok' ? 'ok' : e === 'cerca' ? 'cerca' : ''}" style="width:${Math.max(0, Math.min(100, av * 100)).toFixed(1)}%"></i>${ideal > 0 && ideal < 1 ? `<em style="left:${(ideal * 100).toFixed(1)}%"></em>` : ''}</div>`;
+}
+function dato(t, v, c) { return `<div class="dt"><span>${t}</span><b class="num"${c ? ` style="color:var(--${c})"` : ''}>${v}</b></div>`; }
+function pideVentas(id) {
+  const P = ver('publico/ventas'); if (P === undefined) return { h: cargando() };
+  if (!P) return { h: `<div class="card">${vacio('💵', 'Todavía no hay ventas publicadas', 'Apenas administración las publique, las vas a ver acá.')}</div>` };
+  const D = ver('ventas/' + id); if (D === undefined) return { h: cargando() };
+  if (S.errs['ventas/' + id]) return { h: `<div class="card">${vacio('🔒', 'No se pudieron abrir las ventas', esc(msgErr({ code: S.errs['ventas/' + id] })))}</div>` };
+  if (!D) return { h: `<div class="card">${vacio('🔎', 'Esta sucursal no está en el último avance de ventas')}</div>` };
+  return { P, D };
+}
+const diaTxt = D => D.diasT > 0 ? `Día hábil ${D.diasT} de ${D.diasM} · ${D.diasR > 0 ? 'queda' + (D.diasR === 1 ? ' 1 día' : 'n ' + D.diasR + ' días') : 'último día'}` : `Arranca el mes · ${D.diasM} días hábiles`;
+// total coberturas + ventas (solo si los dos son del mismo mes)
+function tarjetaTotal(o) {
+  const c = Number(o.cob) || 0, v = Number(o.ven) || 0;
+  return `<div class="card total"><div class="small">💰 ${esc(o.t)}</div><div class="pm num">${plata(c + v)}</div>
+    <div class="suma"><span>🥤 Coberturas <b>${plata(c)}</b></span><span>+</span><span>💵 Ventas <b>${plata(v)}</b></span></div></div>`;
+}
+function totalVend(sc, V, avance) {
+  const P = ver('publico/ventas'); if (!P || !V || !avance || P.mes !== avance.mes || V.mes !== P.mes) return '';
+  const D = ver('ventas/' + sucDe(sc.id)); const f = D && D.filas.find(x => x.vid === sc.id); if (!f) return '';
+  return tarjetaTotal({ t: sc.modo === 'lectura' ? 'En total va cobrando este mes' : 'En total vas cobrando este mes', cob: V.premio, ven: f.total });
+}
+function totalSup(sc, avance) {
+  const P = ver('publico/ventas'); if (!P || !avance || P.mes !== avance.mes) return '';
+  let c = 0, v = 0; for (const id of (sc.lista && sc.lista.length ? sc.lista : [sc.id])) { const a = ver('sucursales/' + id), b = ver('ventasSup/' + id); if (!a || !b) return ''; c += Number(a.premioSup) || 0; v += Number(b.total) || 0; }
+  return tarjetaTotal({ t: (sc.modo === 'propio' ? 'En total vas cobrando este mes' : 'El supervisor va cobrando este mes') + (sc.lista && sc.lista.length > 1 ? ' (las ' + sc.lista.length + ' zonas)' : ''), cob: c, ven: v });
+}
+function tablaPos(D, vid, yo) {
+  const max = Math.max(1, ...D.filas.map(f => f.vendido));
+  let h = `<div class="card pl">`;
+  D.filas.forEach(f => {
+    const k = 'pos:' + (f.vid || f.nombre), ab = S.ui.pos === k, mio = vid && f.vid === vid;
+    h += `<div class="pos ${mio ? 'mio' : ''}" data-a="pos" data-k="${esc(k)}"><div class="row"><span class="med">${puesto(f.pos)}</span><div class="sp" style="min-width:0"><b class="nom">${esc(titulo(f.nombre))}${mio && yo ? ' <span class="pill inf">vos</span>' : ''}</b>
+      <div class="small muted num">Vendió ${plata(f.vendido)}</div></div><div style="text-align:right">${pillV(f.avance, D.idealPct, f.objetivo)}<div class="small num" style="color:var(--ok);font-weight:700;margin-top:3px">💰 ${plata(f.total)}</div></div><span class="chev">${ab ? '▾' : '›'}</span></div>
+      <div class="bar fina"><i class="${mio ? '' : 'gris'}" style="width:${(f.vendido / max * 100).toFixed(1)}%"></i></div>
+      ${ab ? `<div class="dts">${dato('🎯 Objetivo', plata(f.objetivo))}${dato('🛒 Vendido', plata(f.vendido))}${dato('📈 Avance', pctV(f.avance), estV(f.avance, D.idealPct))}${dato('📉 Falta', plata(f.falta))}${dato('📅 Ideal a la fecha', plata(f.ideal))}${dato('👉 Por día que queda', plata(f.idealDia))}${dato('🏅 % de premio', pctV(f.escPct))}${dato('🏆 Premio', plata(f.premio))}${dato('➕ Comisión por excedente', f.exced > 0 ? plata(f.exced) : 'Sin comisión')}${dato('💰 Total a cobrar', plata(f.total), 'ok')}</div>` : ''}</div>`;
+  });
+  const t = D.tot, ab = S.ui.pos === 'pos:tot';
+  h += `<div class="pos tot" data-a="pos" data-k="pos:tot"><div class="row"><span class="med">👥</span><div class="sp"><b>Total vendedores</b><div class="small muted num">Vendieron ${plata(t.vendido)}</div></div><div style="text-align:right">${pillV(t.avance, D.idealPct, t.objetivo)}<div class="small num" style="color:var(--ok);font-weight:700;margin-top:3px">💰 ${plata(t.total)}</div></div><span class="chev">${ab ? '▾' : '›'}</span></div>
+    ${ab ? `<div class="dts">${dato('🎯 Objetivo', plata(t.objetivo))}${dato('📉 Falta', plata(t.falta))}${dato('📅 Ideal a la fecha', plata(t.ideal))}${dato('👉 Por día que queda', plata(t.idealDia))}${dato('🏆 Premios', plata(t.premio))}${dato('➕ Comisiones', t.exced > 0 ? plata(t.exced) : 'Sin comisión')}</div>` : ''}</div>`;
+  D.extras.forEach(e => { h += `<div class="pos ext"><div class="row"><span class="med">🏪</span><div class="sp">${esc(titulo(e.nombre))}</div><span class="num">${plata(e.vendido)}</span></div></div>`; });
+  return h + `</div>`;
+}
+const leyendaV = `<div class="leyenda"><span class="pill ok">🟢 llegó al objetivo</span><span class="pill cerca">🟡 al ritmo del mes</span><span class="pill mal">🔴 atrasado</span></div>`;
+function tarjetaSucV(D, nom) {
+  return `<h3>🏢 ${esc(nom)}</h3><div class="card"><div class="row"><b class="sp">Avance de toda la ${D.zona ? 'zona' : 'sucursal'}</b>${pillV(D.avance, D.idealPct, D.objetivo)}</div>
+    <div style="margin:10px 0">${barraV(D.avance, D.idealPct)}</div><div class="dts sb">${dato('🎯 Objetivo', plata(D.objetivo))}${dato('🛒 Vendido', plata(D.vendido))}${dato('📉 Falta', plata(D.falta))}${dato('📅 Ideal a la fecha', plata(D.ideal))}</div></div>`;
+}
+function vendVentas(sc, V, avance) {
+  const q = pideVentas(sucDe(sc.id)); if (q.h) return q.h;
+  const D = q.D, f = D.filas.find(x => x.vid === sc.id), yo = sc.modo !== 'lectura';
+  let h = totalVend(sc, V, avance);
+  if (!f) h += `<div class="aviso inf">${yo ? 'No aparecés' : 'No aparece'} en la lista de ventas de este mes.</div>`;
+  else {
+    const e = estV(f.avance, D.idealPct), arr = !(D.diasT > 0);
+    const msg = arr ? '🚀 ¡Arranca el mes! Mirá «' + (yo ? 'Mi' : 'Su') + ' objetivo».' : e === 'ok' ? (yo ? '🎉 ¡Llegaste al objetivo!' : '🎉 Llegó al objetivo') : e === 'cerca' ? (yo ? '👍 Vas al ritmo del mes' : '👍 Va al ritmo del mes') : `⚠️ A esta fecha ${yo ? 'tendrías' : 'tendría'} que llevar ${plata(f.ideal)}`;
+    h += `<div class="card premio"><div class="row"><div class="big">${f.pos < 3 && !arr ? puesto(f.pos) : '💵'}</div><div class="sp"><div class="small muted">${yo ? 'Por ventas vas ganando' : 'Por ventas va ganando'}</div><div class="pm num">${plata(f.total)}</div>
+      <div class="small muted">${arr ? 'Todavía no hay ventas de este mes' : `${yo ? 'Estás' : 'Está'} <b>${f.pos + 1}º de ${D.filas.length}</b>`}${arr ? '' : ' · premio ' + plata(f.premio)}${f.exced > 0 ? ' + comisión ' + plata(f.exced) : ''}</div></div></div>
+      <div class="row" style="margin:12px 0 6px"><b class="sp">${yo ? 'Tu' : 'Su'} avance</b>${pillV(f.avance, D.idealPct, f.objetivo)}</div>${barraV(f.avance, D.idealPct)}
+      <div class="msgv ${e}">${msg}</div>
+      <div class="kpis"><div class="kpi"><div class="l">🎯 Objetivo</div><div class="v2 num">${plata(f.objetivo)}</div></div><div class="kpi"><div class="l">🛒 Vendido</div><div class="v2 num">${plata(f.vendido)}</div></div>
+        <div class="kpi"><div class="l">📉 ${yo ? 'Te falta' : 'Le falta'}</div><div class="v2 num">${f.falta > 0 ? plata(f.falta) : '✓ Nada'}</div></div><div class="kpi"><div class="l">👉 ${yo ? 'Tenés' : 'Tiene'} que vender por día</div><div class="v2 num">${f.idealDia > 0 ? plata(f.idealDia) : '✓ Cumplido'}</div></div></div></div>`;
+  }
+  h += `<h3>🏅 Tabla de posiciones</h3><div class="tip">👆 Tocá un vendedor para ver todos sus números.</div>${leyendaV}${tablaPos(D, sc.id, yo)}`;
+  return h + tarjetaSucV(D, nombreSuc(sucDe(sc.id)));
+}
+function tarjetaFicha(F, yo) {
+  return `<div class="card"><div class="row"><div class="big" style="font-size:36px">🎯</div><div class="sp"><div class="small muted">${yo ? 'Tu objetivo' : 'Objetivo'} de ${esc(F.periodo)}</div><div class="pm2 num">${plata(F.objetivo)}</div>
+      <div class="small">${F.variacion >= 0 ? '▲ +' : '▼ '}${pctV(F.variacion)} contra ${esc(F.periodoAnterior || 'el mes anterior')}</div></div></div>
+    <div class="cobra">💰 Si ${yo ? 'llegás' : 'llega'} al 100% ${yo ? 'cobrás' : 'cobra'} <b class="num">${plata(F.premio100)}</b></div>
+    <div class="dts sb">${dato(`🛒 ${yo ? 'Vendiste' : 'Vendió'} en ${esc(F.periodoAnterior || 'el mes anterior')}`, plata(F.anterior))}${dato('👉 Por día hábil', plata(F.porDia))}${dato('📆 Por semana (5 días)', plata(F.porDia * 5))}${dato('📅 Días hábiles', F.dias)}${dato('🏅 Puesto', F.pos + 1 + 'º · ' + pctV(F.escPct))}${dato('🏢 Objetivo de la ' + (F.zona ? 'zona' : 'sucursal'), plata(F.objSuc))}</div>
+    <div class="small muted" style="margin-top:10px">🏅 El puesto sale de lo vendido en ${esc(F.periodoAnterior || 'el mes anterior')}: el premio es el ${pctV(F.escPct)} de la base de ${plata(F.basicoVend)}.${F.modoPremio === 'actual' ? ' Durante el mes el puesto puede cambiar según lo que venda cada uno.' : ''}<br>➕ Si ${yo ? 'superás' : 'supera'} el objetivo, además ${yo ? 'cobrás' : 'cobra'} el ${(F.excVendPct * 100).toLocaleString('es-AR', { maximumFractionDigits: 2 })}% de lo que se pasa, sin IVA.<br>📉 Si no ${yo ? 'llegás' : 'llega'}, el premio se paga en proporción al avance.</div></div>`;
+}
+function vendFicha(sc) {
+  const P = ver('publico/ventas'), F = ver('fichas/' + sc.id), yo = sc.modo !== 'lectura';
+  if (F === undefined || P === undefined) return cargando();
+  if (!F || !P || F.mes !== P.mes) return `<div class="card">${vacio('🎯', 'Todavía no está cargado ' + (yo ? 'tu' : 'su') + ' objetivo del mes')}</div>`;
+  return tarjetaFicha(F, yo);
+}
+function sucVentas(sc, avance) {
+  const q = pideVentas(sc.id); if (q.h) return q.h;
+  const D = q.D, U = ver('ventasSup/' + sc.id), mio = sc.modo === 'propio';
+  let h = totalSup(sc, avance);
+  if (U) h += `<div class="card premio"><div class="row"><div class="big">💵</div><div class="sp"><div class="small muted">${mio ? 'Por ventas vas cobrando' : 'El supervisor cobra por ventas'}${sc.lista && sc.lista.length > 1 ? ' en esta zona' : ''}</div><div class="pm num">${plata(U.total)}</div>
+    <div class="small muted">Premio ${plata(U.premio)}${U.exced > 0 ? ' + comisión ' + plata(U.exced) : ''} · al 100% son ${plata(U.full)}</div></div></div></div>`;
+  h += tarjetaSucV(D, nombreSuc(sc.id)) + `<h3>🏅 Vendedores en orden de venta</h3><div class="tip">👆 Tocá un vendedor para ver todos sus números.</div>${leyendaV}${tablaPos(D, null, false)}`;
+  return h;
+}
+function sucFichas(sc) {
+  const q = pideVentas(sc.id); if (q.h) return q.h;
+  const D = q.D, U = ver('ventasSup/' + sc.id);
+  let h = `<div class="card"><div class="row"><div class="big" style="font-size:36px">🎯</div><div class="sp"><div class="small muted">Objetivo de la ${D.zona ? 'zona' : 'sucursal'} · ${esc(q.P.periodo)}</div><div class="pm2 num">${plata(D.objetivo)}</div><div class="small">👉 ${plata(D.porDia)} por día hábil · ${D.diasM} días</div></div></div>
+    ${U ? `<div class="cobra">💰 Si se llega al 100%, ${sc.modo === 'propio' ? 'cobrás' : 'el supervisor cobra'} <b class="num">${plata(U.full)}</b></div>` : ''}</div>`;
+  const fs = D.filas.map(f => ver('fichas/' + f.vid));
+  if (fs.some(f => f === undefined)) return h + cargando();
+  const l = fs.filter(f => f && f.mes === q.P.mes).sort((a, b) => a.pos - b.pos);
+  if (!l.length) return h + `<div class="card">${vacio('🎯', 'No hay objetivos individuales cargados')}</div>`;
+  h += `<h3>🎯 Objetivo de cada vendedor</h3>`;
+  l.forEach(F => {
+    const ab = S.ui.ficha === F.vid;
+    h += `<div class="card" style="padding:12px 14px;cursor:pointer;margin-bottom:8px" data-a="ficha" data-v="${esc(F.vid)}"><div class="row"><div class="sp"><b>🧑‍💼 ${esc(titulo(F.nombre))}</b><div class="small muted">Al 100% cobra ${plata(F.premio100)}</div></div><b class="num">${plata(F.objetivo)}</b><span class="chev">${ab ? '▾' : '›'}</span></div></div>${ab ? tarjetaFicha(F, false) : ''}`;
+  });
+  return h;
+}
+function sucTotales(sc, avance) {
+  const q = pideVentas(sc.id); if (q.h) return q.h;
+  const D = q.D, C = ver('sucursales/' + sc.id);
+  if (C === undefined) return cargando();
+  if (!C || q.P.mes !== avance.mes) return `<div class="card">${vacio('💰', 'El total aparece cuando estén las dos cosas del mismo mes', `Ventas es de ${esc(mesNombre(q.P.mes))} y coberturas de ${esc(mesNombre(avance.mes))}.`)}</div>`;
+  const m = new Map(); C.vendedores.forEach(v => m.set(v.id, { n: v.nombre, c: Number(v.premio) || 0, v: 0 }));
+  D.filas.forEach(f => { const x = m.get(f.vid) || { n: f.nombre, c: 0, v: 0 }; x.v = f.total; m.set(f.vid || f.nombre, x); });
+  const l = [...m.values()].sort((a, b) => (b.c + b.v) - (a.c + a.v)), s = l.reduce((a, x) => ({ c: a.c + x.c, v: a.v + x.v }), { c: 0, v: 0 });
+  return totalSup(sc, avance) + `<h3>💰 Lo que va cobrando cada vendedor</h3><div class="card pl"><table class="tb vt"><tr><th>Vendedor</th><th class="r">🥤 Cob.</th><th class="r">💵 Ventas</th><th class="r">Total</th></tr>${l.map(x => `<tr><td>${esc(titulo(x.n))}</td><td class="r num">${plata(x.c)}</td><td class="r num">${plata(x.v)}</td><td class="r num"><b style="color:var(--ok)">${plata(x.c + x.v)}</b></td></tr>`).join('')}<tr style="background:var(--suave)"><td><b>Total</b></td><td class="r num"><b>${plata(s.c)}</b></td><td class="r num"><b>${plata(s.v)}</b></td><td class="r num"><b>${plata(s.c + s.v)}</b></td></tr></table></div>`;
+}
+
+/* ============================ historial por mes ============================ */
+function historial(path, sup) {
+  const L = verCol(path); if (L === undefined) return cargando('Buscando los meses anteriores…');
+  if (S.errs['col:' + path]) return `<div class="card">${vacio('🔒', 'No se pudo abrir el historial', esc(msgErr({ code: S.errs['col:' + path] })))}</div>`;
+  if (!L.length) return `<div class="card">${vacio('🗓️', 'Todavía no hay meses guardados', 'Se guardan solos cada vez que se publica un avance.')}</div>`;
+  const act = [(S.docs['publico/avance'] || {}).mes || '', (S.docs['publico/ventas'] || {}).mes || ''].sort().pop();
+  let h = `<div class="tip">👆 Tocá un mes para ver el detalle.</div>`;
+  L.slice().sort((a, b) => b.id.localeCompare(a.id)).forEach(x => {
+    const m = x.id, c = x.data.cob, v = x.data.ven, ab = S.ui.hist === m, cobra = c && (sup ? c.premioSup : c.premio), vt = v && (sup ? v.sup && v.sup.total : v.total);
+    h += `<div class="card"><div class="row" data-a="hist" data-m="${esc(m)}" style="cursor:pointer"><div class="sp"><b style="font-size:16px">🗓️ ${esc(mesNombre(m).replace(/^./, q => q.toUpperCase()))}</b>${m === act ? ' <span class="pill inf">en curso</span>' : ''}
+      <div class="hl">${v ? `<span>💵 Ventas: ${v.objetivo > 0 ? `<b>${pctV(v.vendido / v.objetivo)}</b> del objetivo` : `<b>${plataM(v.vendido)}</b>`}</span>` : `<span class="muted">💵 Ventas: sin datos</span>`}${c ? `<span>🥤 Coberturas: <b>${c.cumplidos} de ${c.totalInd}</b></span>` : `<span class="muted">🥤 Coberturas: sin datos</span>`}</div></div>
+      <div style="text-align:right">${c && vt != null ? `<div class="small muted">${m === act ? 'va cobrando' : 'cobró'}</div><b class="num" style="color:var(--ok)">${plata(cobra + vt)}</b>` : ''}</div><span class="chev">${ab ? '▾' : '›'}</span></div>`;
+    if (ab) {
+      if (v) {
+        h += `<div class="sec-t">💵 Ventas${v.pos != null ? ` · ${v.pos + 1}º de ${v.de}` : ''}</div><div class="dts sb">${dato('🎯 Objetivo', v.objetivo > 0 ? plata(v.objetivo) : 'Sin dato')}${dato('🛒 Vendido', plata(v.vendido))}${dato('📈 Avance', v.objetivo > 0 ? pctV(v.vendido / v.objetivo) : '–')}${dato(sup ? '💰 Supervisor' : m === act ? '💰 Va cobrando' : '💰 Cobró', vt != null ? plata(vt) : 'No quedó guardado', vt != null ? 'ok' : '')}</div>`;
+        if (v.filas) h += `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Vendido</th><th class="r">Avance</th><th class="r">${m === act ? 'Va cobrando' : 'Cobró'}</th></tr>${v.filas.map(f => `<tr><td>${puesto(f.pos)} ${esc(titulo(f.nombre))}</td><td class="r num">${plata(f.vendido)}</td><td class="r num">${f.objetivo > 0 ? pctV(f.vendido / f.objetivo) : '–'}</td><td class="r num">${f.total != null ? plata(f.total) : '–'}</td></tr>`).join('')}</table>`;
+      }
+      if (c) {
+        h += `<div class="sec-t">🥤 Coberturas · al ${fDM(c.fecha)}</div><div class="dts sb">${dato('✅ Cumplidos', c.cumplidos + ' de ' + c.totalInd)}${dato(sup ? '💰 Supervisor' : m === act ? '💰 Va cobrando' : '💰 Cobró', plata(cobra), 'ok')}</div>`;
+        if (c.vendedores) h += `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Cumplidos</th><th class="r">${m === act ? 'Va cobrando' : 'Cobró'}</th></tr>${c.vendedores.map(q => `<tr><td>${esc(titulo(q.nombre))}</td><td class="r num">${q.cumplidos} de ${q.totalInd}</td><td class="r num">${plata(q.premio)}</td></tr>`).join('')}</table>`;
+        h += `<table class="tb vt" style="margin-top:8px"><tr><th>Indicador</th><th class="r">Tuvo</th><th class="r">Objetivo</th><th class="r"></th></tr>${c.inds.map(i => { const ok = i.dada || (i.obj > 0 && i.cub >= i.obj); return `<tr><td>${iconoInd(i.n)} ${esc(i.n)}</td><td class="r num">${fmtN(i.cub)}</td><td class="r num">${fmtN(i.obj)}</td><td class="r"><span class="fv ${ok ? 'ok' : 'mal'}">${ok ? '✓' : '−' + fmtN(i.obj - i.cub)}</span></td></tr>`; }).join('')}</table>`;
+      }
+    }
+    h += `</div>`;
+  });
+  return h;
+}
+
+/* ============================ publicar: ventas e historial ============================ */
+const SUC_VENTAS = { sm: '1_action_s_a_s', va: '5_action_sucursal_villa_angela', zn: 'zn_zona_nueva_villa_angela' };
+const slugV = s => norm(s).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'x';
+function sucVId(k, idx) {
+  const l = (idx && idx.sucursales) || [], f = k === 'zn' ? l.find(s => s.zona) : k === 'va' ? l.find(s => !s.zona && String(s.id).includes('villa_angela')) : l.find(s => String(s.id).startsWith('1_'));
+  return f ? f.id : SUC_VENTAS[k];
+}
+// enlaza cada vendedor de Objetivos de Ventas con el de Coberturas: por lo que eligió administración, o por el nombre
+function enlaceV(k, f, idx, enl) {
+  const suc = sucVId(k, idx), vs = ((idx && idx.vendedores) || []).filter(v => v.sucursal === suc), key = k + '_' + f.cod;
+  if (enl && enl[key] && vs.some(v => v.id === enl[key])) return { vid: enl[key], ok: true };
+  const vid = suc + '__' + slugV(f.nombre); if (vs.some(v => v.id === vid)) return { vid, ok: true };
+  const pal = s => slugV(String(s).replace(/\(.*?\)/g, '')).split('_').sort().join('_'), eq = vs.filter(v => pal(v.nombre) === pal(f.nombre));
+  if (eq.length === 1) return { vid: eq[0].id, ok: true };
+  return { vid, ok: false, key, vs };
+}
+function sinEnlace(d, idx, enl) { const o = []; d.sucursales.forEach(s => s.filas.forEach(f => { const e = enlaceV(s.k, f, idx, enl); if (!e.ok) o.push(Object.assign({ nombre: f.nombre, k: s.k }, e)); })); return o; }
+async function opsVentas(d, idx, enl, soloHist) {
+  const ops = [], vids = [];
+  for (const s of d.sucursales) {
+    const id = sucVId(s.k, idx), zona = s.k === 'zn', { sup, fichas, filas, k, ...pub } = s;
+    const fl = filas.map(f => { const vid = enlaceV(k, f, idx, enl).vid; vids.push(vid); return Object.assign({}, f, { vid }); });
+    if (!soloHist) {
+      ops.push({ path: 'ventas/' + id, data: Object.assign({}, pub, { filas: fl, zona, mes: d.mes, periodo: d.periodo, hasta: d.hasta || '' }) });
+      ops.push({ path: 'ventasSup/' + id, data: Object.assign({}, sup, { mes: d.mes }) });
+      (fichas || []).forEach(f => { const vid = enlaceV(k, f, idx, enl).vid; ops.push({ path: 'fichas/' + vid, data: Object.assign({}, f, { vid, mes: d.mes, periodo: d.periodo, periodoAnterior: d.periodoAnterior, dias: s.diasM, objSuc: s.objetivo, basicoVend: s.basicoVend, excVendPct: s.excVendPct, zona, modoPremio: d.modoPremio }) }); });
+    }
+    ops.push({ path: `histSuc/${id}/m/${d.mes}`, merge: true, data: { ven: { objetivo: s.objetivo, vendido: s.vendido, hasta: d.hasta || '', sup: { premio: sup.premio, exced: sup.exced, total: sup.total }, filas: fl.map(f => ({ vid: f.vid, nombre: f.nombre, pos: f.pos, objetivo: f.objetivo, vendido: f.vendido, total: f.total })) } } });
+    fl.forEach(f => ops.push({ path: `histVend/${f.vid}/m/${d.mes}`, merge: true, data: { ven: { objetivo: f.objetivo, vendido: f.vendido, premio: f.premio, exced: f.exced, total: f.total, pos: f.pos, de: fl.length, hasta: d.hasta || '' } } }));
+  }
+  // meses cerrados que trae el archivo: se guardan solo si ese mes todavía no estaba
+  for (const h of d.historico || []) for (const s of h.sucursales) {
+    const id = sucVId(s.k, idx), p = `histSuc/${id}/m/${h.mes}`, ya = await api.leer(p); if (ya && ya.ven) continue;
+    const fl = s.filas.map(f => Object.assign({ vid: enlaceV(s.k, f, idx, enl).vid }, f));
+    ops.push({ path: p, merge: true, data: { ven: { objetivo: s.objetivo, vendido: s.vendido, filas: fl.map(f => ({ vid: f.vid, nombre: f.nombre, pos: f.pos, objetivo: f.objetivo, vendido: f.vendido })) } } });
+    fl.forEach(f => ops.push({ path: `histVend/${f.vid}/m/${h.mes}`, merge: true, data: { ven: { objetivo: f.objetivo, vendido: f.vendido, pos: f.pos, de: fl.length } } }));
+  }
+  if (!soloHist) {
+    const ant = await api.leer('admin/indiceVentas'), set = new Set(vids);
+    ((ant && ant.vids) || []).forEach(v => { if (!set.has(v)) ops.push({ del: true, path: 'fichas/' + v }); });
+    ops.push({ path: 'admin/indiceVentas', data: { vids, mes: d.mes, historial: [{ mes: d.mes, hasta: d.hasta || '', publicado: new Date().toISOString() }].concat((ant && ant.historial) || []).slice(0, 40) } });
+    ops.push({ path: 'publico/ventas', data: { mes: d.mes, periodo: d.periodo, hasta: d.hasta || '', generado: d.generado || '', t: AHORA } });
+  }
+  return ops;
+}
+function opsHistCob(d) {
+  const ops = [], ind = l => l.filter(i => !i.info).map(i => ({ n: i.n, obj: i.obj || 0, cub: i.cub || 0, dada: !!i.dada }));
+  d.sucursales.forEach(s => ops.push({ path: `histSuc/${s.id}/m/${d.mes}`, merge: true, data: { cob: { fecha: d.fecha, cumplidos: s.cumplidos, totalInd: s.totalInd, premioSup: s.premioSup, padron: s.padron, inds: ind(s.inds), vendedores: s.vendedores.map(v => ({ id: v.id, nombre: v.nombre, cumplidos: v.cumplidos, totalInd: v.totalInd, premio: v.premio, padron: v.padron })) } } }));
+  d.vendedores.forEach(v => ops.push({ path: `histVend/${v.id}/m/${d.mes}`, merge: true, data: { cob: { fecha: d.fecha, cumplidos: v.cumplidos, totalInd: v.totalInd, premio: v.premio, padron: v.padron, inds: ind(v.inds) } } }));
+  return ops;
+}
+
 /* ============================ administración ============================ */
 function navAdmin() { return [['sucs', '🏢', 'Sucursales'], ['marcas', '⏳', 'A confirmar'], ['pub', '⬆️', 'Publicar'], ['usr', '👤', 'Usuarios']]; }
 function vistaAdmin(sc, avance) {
@@ -576,38 +819,51 @@ function vistaAdmin(sc, avance) {
   return Object.assign(r, { cuerpo: h });
 }
 function adminSucursales(idx, avance) {
-  let h = `<div class="card row"><div class="sp"><b>Avance publicado al ${fDMA(avance.fecha)}</b><div class="small muted">${esc(mesNombre(avance.mes))}${avance.archivo ? ' · ' + esc(avance.archivo) : ''}</div></div>
+  const P = ver('publico/ventas');
+  let h = `<div class="card row"><div class="sp"><div>🥤 <b>Coberturas al ${fDMA(avance.fecha)}</b></div><div>💵 <b>${P ? 'Ventas ' + esc(P.periodo) + (P.hasta ? ' al ' + fDM(P.hasta) : '') : 'Ventas sin publicar'}</b></div></div>
     <button class="btn chico sec" data-a="verComoMenu">👁 Ver como…</button></div>`;
   (idx && idx.sucursales || []).forEach(s => {
     const D = ver('sucursales/' + s.id);
     h += `<div class="card" data-a="abrirSuc" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="sp"><b>${s.zona ? '🆕' : '🏢'} ${esc(nombreSuc(s.id, s))}</b>${s.zona ? ' <span class="small muted">(parte de Villa Ángela)</span>' : ''}
       <div class="small muted">${D ? `${fmtN(D.padron)} clientes · ${D.vendedores.length} vendedores` : 'cargando…'}</div></div>
       ${D ? `<div style="text-align:right"><div class="num" style="font-weight:800">${D.cumplidos}/${D.totalInd}</div><div class="small" style="color:var(--ok);font-weight:700">${fmtP(D.premioSup)}</div></div>` : ''}<span class="muted">›</span></div>
-      ${D ? `<div style="margin-top:10px">${barra(D.cumplidos, D.totalInd)}</div>` : ''}</div>`;
+      ${D ? `<div style="margin-top:10px">${barra(D.cumplidos, D.totalInd)}</div>` : ''}${P ? (W => W ? `<div class="row small" style="margin-top:10px"><span class="sp">💵 Ventas: ${plata(W.vendido)}</span>${pillV(W.avance, W.idealPct, W.objetivo)}</div>` : '')(ver('ventas/' + s.id)) : ''}</div>`;
   });
   return h;
 }
 function adminPublicar(avance, idx) {
-  let h = `<div class="card"><h2>Publicar un avance</h2>
-    <p class="small muted" style="margin:0 0 12px">1) En <b>Control de Coberturas</b>, pestaña <b>Cargar datos</b>, tocá <b>Exportar para la app</b>.<br>2) Elegí acá el archivo que se descargó (app-coberturas_….json).<br>3) Revisá y tocá <b>Publicar</b>: todos lo ven al instante.</p>
-    <label class="btn blk sec" style="text-align:center">📄 Elegir archivo<input type="file" accept=".json,application/json" data-file="pub" hidden></label>`;
+  const V = ver('publico/ventas'), enl = ver('admin/enlaces');
+  let h = `<div class="card"><h2>Publicar</h2>
+    <p class="small muted" style="margin:0 0 12px">1) Tocá <b>Exportar para la app</b> en <b>Control de Coberturas</b> (Cargar datos) y en <b>Objetivos de Ventas</b> (Cargar ventas).<br>2) Elegí acá los archivos: podés subir los dos juntos o uno solo.<br>3) Revisá y tocá <b>Publicar</b>: todos lo ven al instante.</p>
+    <label class="btn blk sec" style="text-align:center">📄 Elegir archivos<input type="file" accept=".json,application/json" data-file="pub" multiple hidden></label>`;
   const P = S.ui.pub;
   if (P && P.err) h += `<div class="err">${esc(P.err)}</div>`;
+  const caja = x => `<div class="card" style="background:var(--suave);box-shadow:none;margin:12px 0 0">${x}</div>`, av = (t, c = '') => `<div class="aviso ${c}" style="margin:10px 0 0">${t}</div>`;
   if (P && P.d) {
-    const d = P.d, nCli = d.vendedores.reduce((n, v) => n + (v.clientes || []).length, 0);
-    const misma = avance && avance.fecha === d.fecha, vieja = avance && d.fecha < avance.fecha;
-    h += `<div class="card" style="background:var(--suave);box-shadow:none;margin-top:12px"><b>Avance al ${fDMA(d.fecha)}</b> · ${esc(mesNombre(d.mes))}
-      <div class="small muted" style="margin-top:4px">${d.sucursales.length} sucursales · ${d.vendedores.length} vendedores · ${fmtN(nCli)} clientes · objetivos ${esc(d.objetivos || '')}<br>Archivo: ${esc(P.nombre)}${d.generado ? ' · armado el ' + fHora(d.generado) : ''}</div>
-      ${d.sucursales.map(s => `<div class="small" style="margin-top:6px">• ${esc(nombreSuc(s.id, s))}: ${s.cumplidos}/${s.totalInd} cumplidos · ${s.vendedores.length} vendedores</div>`).join('')}
-      ${misma ? `<div class="aviso" style="margin-top:10px">Ya hay publicado un avance al ${fDM(d.fecha)}: si publicás, lo reemplaza.</div>` : ''}
-      ${vieja ? `<div class="aviso" style="margin-top:10px">Ojo: este avance (${fDM(d.fecha)}) es <b>más viejo</b> que el publicado (${fDM(avance.fecha)}).</div>` : ''}
-      ${avance && avance.mes !== d.mes ? `<div class="aviso inf" style="margin-top:10px">Cambia el mes (${esc(mesNombre(d.mes))}): las marcas "a confirmar" arrancan de cero.</div>` : ''}
-      <button class="btn blk" style="margin-top:12px" data-a="publicar" ${P.busy ? 'disabled' : ''}>${P.busy ? 'Publicando…' : 'Publicar para todos'}</button></div>`;
+    const d = P.d, nCli = d.vendedores.reduce((n, v) => n + (v.clientes || []).length, 0), sh = avance && d.mes < avance.mes;
+    h += caja(`<b>🥤 Coberturas al ${fDMA(d.fecha)}</b> · ${esc(mesNombre(d.mes))}
+      <div class="small muted" style="margin-top:4px">${d.sucursales.length} sucursales · ${d.vendedores.length} vendedores · ${fmtN(nCli)} clientes${d.generado ? ' · armado el ' + fHora(d.generado) : ''}</div>
+      ${d.sucursales.map(s => `<div class="small" style="margin-top:6px">• ${esc(nombreSuc(s.id, s))}: ${s.cumplidos}/${s.totalInd} cumplidos</div>`).join('')}
+      ${sh ? av(`Es de un mes anterior: se guarda <b>solo en el historial</b> de ${esc(mesNombre(d.mes))}. Lo que ven hoy no cambia.`, 'inf') : ''}
+      ${!sh && avance && avance.fecha === d.fecha ? av(`Ya hay publicado un avance al ${fDM(d.fecha)}: si publicás, lo reemplaza.`) : ''}
+      ${!sh && avance && d.fecha < avance.fecha ? av(`Ojo: este avance (${fDM(d.fecha)}) es <b>más viejo</b> que el publicado (${fDM(avance.fecha)}).`) : ''}
+      ${avance && d.mes > avance.mes ? av(`Arranca ${esc(mesNombre(d.mes))}: las marcas "a confirmar" empiezan de cero y ${esc(mesNombre(avance.mes))} queda en el historial como lo publicaste por última vez (al ${fDM(avance.fecha)}).`, 'inf') : ''}`);
   }
+  if (P && P.v) {
+    const d = P.v, sh = V && d.mes < V.mes, cero = d.sucursales.every(s => !(s.vendido > 0)), ix = P.d && !(avance && P.d.mes < avance.mes) ? P.d : idx, falt = sinEnlace(d, ix, P.enl || enl);
+    h += caja(`<b>💵 Ventas · ${esc(d.periodo)}</b>${d.hasta ? ' · facturado hasta el ' + fDM(d.hasta) : ''}
+      ${d.sucursales.map(s => `<div class="small" style="margin-top:6px">• ${esc(nombreSuc(sucVId(s.k, ix)))}: objetivo ${plata(s.objetivo)} · ${cero ? s.filas.length + ' vendedores' : 'avance ' + pctV(s.avance) + ' · día ' + s.diasT + ' de ' + s.diasM}</div>`).join('')}
+      ${cero ? av('🎯 Las ventas están en cero: se publican los <b>objetivos del mes</b> para que cada uno vea el suyo desde el primer día.', 'inf') : ''}
+      ${sh ? av(`Es de un mes anterior: se guarda <b>solo en el historial</b> de ${esc(mesNombre(d.mes))}.`, 'inf') : ''}
+      ${V && d.mes > V.mes ? av(`Arranca ${esc(mesNombre(d.mes))}: ${esc(mesNombre(V.mes))} queda en el historial como lo publicaste por última vez${V.hasta ? ' (hasta el ' + fDM(V.hasta) + ')' : ''}.`, 'inf') : ''}
+      ${!sh && V && d.mes === V.mes && d.hasta && V.hasta && d.hasta < V.hasta ? av(`Ojo: tiene ventas hasta el ${fDM(d.hasta)} y lo publicado llega al ${fDM(V.hasta)}.`) : ''}
+      ${falt.length ? av(`<b>No encontré a ${falt.length === 1 ? 'este vendedor' : 'estos vendedores'} en Coberturas.</b> Elegí quién es para que vea lo suyo:${falt.map(f => `<label class="lb" for="en_${esc(f.key)}">${esc(titulo(f.nombre))}</label><select class="tx" id="en_${esc(f.key)}" data-enl="${esc(f.key)}"><option value="">No está en Coberturas</option>${f.vs.map(v => `<option value="${esc(v.id)}">${esc(titulo(v.nombre))}</option>`).join('')}</select>`).join('')}`) : ''}`);
+  }
+  if (P && (P.d || P.v)) h += `<button class="btn blk" style="margin-top:12px" data-a="publicar" ${P.busy ? 'disabled' : ''}>${P.busy ? 'Publicando…' : 'Publicar para todos'}</button>`;
   h += `</div>`;
-  if (avance) h += `<div class="card"><b>Publicado ahora:</b> avance al ${fDMA(avance.fecha)} · ${esc(mesNombre(avance.mes))}${avance.archivo ? `<div class="small muted">${esc(avance.archivo)}</div>` : ''}</div>`;
-  const hist = idx && idx.historial || [];
-  if (hist.length) h += `<h3>Últimas publicaciones</h3><div class="card pl"><table class="tb">${hist.slice(0, 10).map(x => `<tr><td>Avance al ${fDM(x.fecha)}</td><td class="r small muted">publicado ${fHora(x.publicado)}</td></tr>`).join('')}</table></div>`;
+  if (avance || V) h += `<div class="card"><b>Publicado ahora</b><div style="margin-top:6px">🥤 Coberturas: ${avance ? `al ${fDMA(avance.fecha)}` : 'nada todavía'}</div><div>💵 Ventas: ${V ? esc(V.periodo) + (V.hasta ? ' · hasta el ' + fDM(V.hasta) : ' · objetivos del mes') : 'nada todavía'}</div></div>`;
+  const iv = ver('admin/indiceVentas'), hist = ((idx && idx.historial) || []).map(x => ({ t: '🥤 Coberturas al ' + fDM(x.fecha), p: x.publicado })).concat(((iv && iv.historial) || []).map(x => ({ t: '💵 Ventas ' + mesNombre(x.mes) + (x.hasta ? ' al ' + fDM(x.hasta) : ''), p: x.publicado }))).sort((a, b) => String(b.p).localeCompare(String(a.p)));
+  if (hist.length) h += `<h3>Últimas publicaciones</h3><div class="card pl"><table class="tb">${hist.slice(0, 12).map(x => `<tr><td>${esc(x.t)}</td><td class="r small muted">${fHora(x.p)}</td></tr>`).join('')}</table></div>`;
   return h;
 }
 function adminUsuarios(idx) {
@@ -705,6 +961,7 @@ function hojaPdf() {
   let h = `<h2>📄 ¿Qué PDF querés?</h2>${P.err ? `<div class="err" style="margin:0 0 10px">${esc(P.err)}</div>` : ''}`;
   if (sc.tipo === 'vend') {
     const V = S.docs['vendedores/' + sc.id], mio = sc.modo !== 'lectura';
+    if (S.docs['publico/ventas']) h += `<h3>💵 Ventas</h3>` + pdfOp('🏅', 'Avance de ventas', 'La tabla con todos los vendedores', 'vend', 'ventas', sc.id) + pdfOp('🎯', mio ? 'Mi objetivo del mes' : 'Su objetivo del mes', 'La ficha con el objetivo y lo que se cobra', 'vend', 'ficha', sc.id) + `<h3>🥤 Coberturas</h3>`;
     h += pdfOp('🏆', mio ? 'Mi avance' : 'Su avance', 'Todos los indicadores: objetivo, cuánto falta y premio', 'vend', 'avance', sc.id);
     h += pdfOp('📋', mio ? 'Mi matriz completa' : 'Su matriz completa', 'Todos los clientes por ruta, con lo que le falta a cada uno', 'vend', 'matriz', sc.id);
     const dias = [...new Set((V && V.grupos || []).flatMap(g => g.cod ? g.dias || [] : []))].sort();
@@ -713,7 +970,8 @@ function hojaPdf() {
     const ids = sc.tipo === 'suc' ? (sc.lista && sc.lista.length ? sc.lista : [sc.id]) : ((S.docs['admin/indice'] || {}).sucursales || []).map(s => s.id);
     ids.forEach(id => {
       h += `<h3>${String(id).startsWith('zn_') ? '🆕' : '🏢'} ${esc(nombreZona(id, sc.lista))}</h3>`;
-      h += pdfOp('🏆', 'Avance', 'El total y una hoja por vendedor', 'suc', 'avance', id);
+      if (S.docs['publico/ventas']) h += pdfOp('💵', 'Avance de ventas', 'Todos los vendedores y el supervisor', 'suc', 'ventas', id) + pdfOp('🎯', 'Objetivos del mes', 'Una ficha por vendedor', 'suc', 'ficha', id);
+      h += pdfOp('🏆', 'Avance de coberturas', 'El total y una hoja por vendedor', 'suc', 'avance', id);
       h += pdfOp('📋', 'Matriz de todos los vendedores', 'Los clientes de cada uno por ruta', 'suc', 'matriz', id);
     });
     h += `<p class="small muted">👆 Para el PDF de un solo vendedor, entrá al vendedor y tocá 📄 PDF.</p>`;
@@ -724,6 +982,19 @@ async function armarPdf(d) {
   const avance = S.docs['publico/avance'], dia = d.d != null ? +d.d : null;
   const PDF = await import('./pdf.js');
   let suc = null, vends, sucId;
+  const arch = (b, n) => new File([b], (n + '.pdf').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w .-]/g, '').replace(/\s+/g, ' '), { type: 'application/pdf' });
+  if (d.q === 'ventas' || d.q === 'ficha') {
+    const sid = d.t === 'suc' ? d.i : sucDe(d.i), P = await api.leer('publico/ventas'), D = await api.leer('ventas/' + sid); if (!P || !D) throw new Error('todavía no hay ventas publicadas');
+    const nom = nombreSuc(sid);
+    if (d.q === 'ventas') {
+      const U = d.t === 'suc' ? await api.leer('ventasSup/' + sid) : null, otra = d.t === 'suc' && sid !== SUC_VENTAS.sm ? (sid === SUC_VENTAS.va ? SUC_VENTAS.zn : SUC_VENTAS.va) : null;
+      const U2 = otra ? await api.leer('ventasSup/' + otra).catch(() => null) : null;
+      return arch(await PDF.pdfVentas({ D, P, nom, sup: U, otro: U2, vid: d.t === 'vend' ? d.i : null, zona: sid === SUC_VENTAS.zn }), `Ventas ${nom} ${P.periodo}${P.hasta ? ' al ' + fDMA(P.hasta).replace(/\//g, '-') : ''}`);
+    }
+    const fs = (await Promise.all(d.t === 'vend' ? [api.leer('fichas/' + d.i)] : D.filas.map(f => api.leer('fichas/' + f.vid)))).filter(f => f && f.mes === P.mes).sort((a, b) => a.pos - b.pos);
+    if (!fs.length) throw new Error('todavía no está cargado el objetivo del mes');
+    return arch(await PDF.pdfFichas({ fichas: fs.map(f => Object.assign({}, f, { nombre: titulo(f.nombre) })), nom }), `Objetivo ${P.periodo} ${d.t === 'vend' ? titulo(fs[0].nombre) : nom}`);
+  }
   if (d.t === 'suc') {
     suc = await api.leer('sucursales/' + d.i); if (!suc) throw new Error('esa sucursal no está en el último avance');
     vends = await Promise.all(suc.vendedores.map(v => api.leer('vendedores/' + v.id))); sucId = d.i;
@@ -739,18 +1010,22 @@ async function armarPdf(d) {
 }
 function hojaGuia(rol, varias) {
   const pasos = rol === 'supervisor' ? [
+    ['🥤💵', 'Coberturas y Ventas', 'Los botones de arriba cambian entre coberturas, ventas y el historial de los meses anteriores.'],
     varias ? ['🏠🆕', 'Elegí la zona', 'Arriba de todo elegís qué mirar: zona vieja o zona nueva. Cada una muestra sus indicadores, sus vendedores y lo que cobrás ahí.'] : null,
     ['🏢', 'Indicadores', 'Cada indicador tiene su semáforo: 🟢 cumplido · 🟡 falta poco · 🔴 falta más.'],
     ['👆', 'Cada vendedor', 'Tocá un indicador y ves cuánto tiene, el objetivo y cuánto le falta a cada vendedor.'],
     ['👥', 'Vendedores', 'En «Vendedores» ves el avance y el premio de cada uno. Tocá uno para ver sus clientes.'],
+    ['💵', 'Ventas', 'El avance de la sucursal, los vendedores en orden, el objetivo de cada uno y los totales que cobra cada uno sumando coberturas y ventas.'],
     ['⏳', 'A confirmar', 'Lo que los vendedores marcan como vendido. Cuando aparece en la venta, pasa a ✅ facturado.'],
     ['📄', 'PDF', 'Tocá «PDF» arriba a la derecha para descargar o mandar por WhatsApp el avance o la matriz.']
   ] : [
+    ['🥤💵', 'Coberturas y Ventas', 'Arriba elegís qué mirar: tus coberturas, tus ventas o los meses anteriores.'],
     ['📅', 'Mi día', 'Te muestra los clientes de tus rutas de hoy. Arriba podés elegir otro día.'],
     ['👆', 'Tocá un cliente', 'Vas a ver lo que le falta vender 🛒 y lo que ya tiene ✅.'],
     ['✅', '¿Le vendiste?', 'Tocá «Lo vendí». Queda ⏳ a confirmar hasta que aparezca en la venta.'],
     ['👣', 'La visita', 'Tocá el círculo ✓ de la izquierda cuando pasás por el cliente.'],
     ['🏆', 'Mi avance', 'Mirá cuántos indicadores cumpliste y cuánto vas ganando. 🟢 cumplido · 🟡 te falta poco · 🔴 te falta más. Tocá uno para ver a qué clientes les falta.'],
+    ['🏅', 'Mis ventas', 'Mirá tu puesto entre los vendedores, cuánto vendiste, cuánto te falta y cuánto cobrás. En «Mi objetivo» está tu meta del mes.'],
     ['📄', 'PDF', 'Tocá «PDF» arriba a la derecha para descargar tu avance o tu matriz.']
   ];
   return `<h2>👋 Cómo se usa la app</h2>` + pasos.filter(Boolean).map(([ic, t, d], i) => `<div class="paso"><div class="pic">${ic}</div><div><b>${i + 1}. ${esc(t)}</b><div class="small muted" style="margin-top:2px">${esc(d)}</div></div></div>`).join('') +
@@ -806,7 +1081,7 @@ const ACC = {
   },
   async pdfCompartir() { try { await navigator.share({ files: [S.pdf.file], title: S.pdf.nombre }); } catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir: tocá Descargar.'); } },
   guia: () => { const sc = pantallaActual(); const rol = sc && sc.tipo === 'suc' ? 'supervisor' : 'vendedor'; abrirHoja(() => hojaGuia(rol, sc && sc.lista && sc.lista.length > 1)); },
-  guiaOk: d => { try { localStorage.setItem('cob_guia1_' + (d.r || 'vendedor'), '1'); } catch (_) { } cerrarHoja(); },
+  guiaOk: d => { try { localStorage.setItem('cob_guia2_' + (d.r || 'vendedor'), '1'); } catch (_) { } cerrarHoja(); },
   cerrarHoja: () => cerrarHoja(),
   async miClave() { cerrarHoja(); try { await api.resetClave(S.user.email); toast('Te mandamos un mail para elegir una clave nueva.'); } catch (e) { toast(msgErr(e)); } },
   instalar: async () => {
@@ -816,6 +1091,11 @@ const ACC = {
   },
   noInstalar: () => { try { localStorage.setItem('cob_inst', '1'); } catch (_) { } pintar(); },
   tab: d => { const sc = pantallaActual(); if (sc) { sc.tab = d.t; S.ui.abierto = null; if (d.t !== 'cli') S.ui.filtroInd = null; window.scrollTo(0, 0); pintar(); } },
+  area: d => { const sc = pantallaActual(); if (!sc) return; const k = d.k === 'cob' ? undefined : d.k; if (sc.area === k) return; sc.area = k; const v = sc.tipo === 'vend', P = S.docs['publico/ventas'], D = v && S.docs['ventas/' + sucDe(sc.id)];
+    sc.tab = k === 'ven' ? (v ? (P && (!P.hasta || (D && !(D.vendido > 0))) ? 'obj' : 'mv') : (P && !P.hasta ? 'sf' : 'sv')) : k === 'hist' ? 'hist' : v ? (sc.modo === 'lectura' ? 'av' : 'dia') : 'suc'; S.ui.pos = S.ui.ficha = S.ui.hist = null; window.scrollTo(0, 0); pintar(); },
+  pos: d => { S.ui.pos = S.ui.pos === d.k ? null : d.k; pintar(); },
+  ficha: d => { S.ui.ficha = S.ui.ficha === d.v ? null : d.v; pintar(); },
+  hist: d => { S.ui.hist = S.ui.hist === d.m ? null : d.m; pintar(); },
   atras: () => history.back(),
   dia: d => { S.ui.dia = +d.d; pintar(); },
   filtro: d => { S.ui.filtro = d.f; pintar(); },
@@ -852,21 +1132,33 @@ const ACC = {
     cerrarHoja();
   },
   async publicar() {
-    const P = S.ui.pub; if (!P || !P.d || P.busy) return;
-    P.busy = true; pintar();
+    const P = S.ui.pub; if (!P || !(P.d || P.v) || P.busy) return;
+    P.busy = true; P.err = ''; pintar();
     try {
-      const d = P.d, idx = await api.leer('admin/indice'), ops = [];
-      const vIds = new Set(d.vendedores.map(v => v.id)), sIds = new Set(d.sucursales.map(s => s.id));
-      ((idx && idx.vendedores) || []).forEach(v => { if (!vIds.has(v.id)) ops.push({ del: true, path: 'vendedores/' + v.id }); });
-      ((idx && idx.sucursales) || []).forEach(s => { if (!sIds.has(s.id)) ops.push({ del: true, path: 'sucursales/' + s.id }); });
-      d.sucursales.forEach(s => ops.push({ path: 'sucursales/' + s.id, data: Object.assign({}, s, { fecha: d.fecha, mes: d.mes }) }));
-      d.vendedores.forEach(v => ops.push({ path: 'vendedores/' + v.id, data: Object.assign({}, v, { fecha: d.fecha, mes: d.mes }) }));
-      const hist = [{ fecha: d.fecha, generado: d.generado || '', publicado: new Date().toISOString(), archivo: d.archivo || '' }].concat((idx && idx.historial) || []).slice(0, 40);
-      ops.push({ path: 'admin/indice', data: { fecha: d.fecha, mes: d.mes, sucursales: d.sucursales.map(s => ({ id: s.id, nombre: s.nombre, corto: s.corto, zona: !!s.zona })), vendedores: d.vendedores.map(v => ({ id: v.id, nombre: v.nombre, sucursal: v.sucursal, sucursalNombre: v.sucursalNombre })), historial: hist } });
-      ops.push({ path: 'publico/avance', data: { fecha: d.fecha, mes: d.mes, generado: d.generado || '', archivo: d.archivo || '', objetivos: d.objetivos || '', t: AHORA } });
+      let idx = await api.leer('admin/indice'); const ops = [], hechos = [];
+      if (P.d) {
+        const d = P.d, av = await api.leer('publico/avance'), sh = av && d.mes < av.mes;
+        if (!sh) {
+          const vIds = new Set(d.vendedores.map(v => v.id)), sIds = new Set(d.sucursales.map(s => s.id));
+          ((idx && idx.vendedores) || []).forEach(v => { if (!vIds.has(v.id)) ops.push({ del: true, path: 'vendedores/' + v.id }); });
+          ((idx && idx.sucursales) || []).forEach(s => { if (!sIds.has(s.id)) ops.push({ del: true, path: 'sucursales/' + s.id }); });
+          d.sucursales.forEach(s => ops.push({ path: 'sucursales/' + s.id, data: Object.assign({}, s, { fecha: d.fecha, mes: d.mes }) }));
+          d.vendedores.forEach(v => ops.push({ path: 'vendedores/' + v.id, data: Object.assign({}, v, { fecha: d.fecha, mes: d.mes }) }));
+          const hist = [{ fecha: d.fecha, generado: d.generado || '', publicado: new Date().toISOString(), archivo: d.archivo || '' }].concat((idx && idx.historial) || []).slice(0, 40);
+          idx = { fecha: d.fecha, mes: d.mes, sucursales: d.sucursales.map(s => ({ id: s.id, nombre: s.nombre, corto: s.corto, zona: !!s.zona })), vendedores: d.vendedores.map(v => ({ id: v.id, nombre: v.nombre, sucursal: v.sucursal, sucursalNombre: v.sucursalNombre })), historial: hist };
+          ops.push({ path: 'admin/indice', data: idx });
+          ops.push({ path: 'publico/avance', data: { fecha: d.fecha, mes: d.mes, generado: d.generado || '', archivo: d.archivo || '', objetivos: d.objetivos || '', t: AHORA } });
+        }
+        ops.push(...opsHistCob(d)); hechos.push('coberturas');
+      }
+      if (P.v) {
+        const pv = await api.leer('publico/ventas'), enl = Object.assign({}, await api.leer('admin/enlaces'), P.enl || {});
+        if (P.enl && Object.values(P.enl).some(Boolean)) ops.push({ path: 'admin/enlaces', data: enl });
+        ops.push(...await opsVentas(P.v, idx, enl, !!(pv && P.v.mes < pv.mes))); hechos.push('ventas');
+      }
       await api.lote(ops);
-      S.ui.pub = null; reintentarErrores(); toast('¡Publicado! Ya lo ven todos.');
-    } catch (e) { P.busy = false; P.err = 'No se pudo publicar: ' + msgErr(e); }
+      S.ui.pub = null; reintentarErrores(); toast('¡Publicado! ' + (hechos.length > 1 ? 'Coberturas y ventas' : hechos[0] === 'ventas' ? 'Ventas' : 'Coberturas') + ' ya se ven en la app.');
+    } catch (e) { console.error(e); P.busy = false; P.err = 'No se pudo publicar: ' + (e.code === 'permission-denied' ? 'Firebase no lo permitió. Fijate de haber pegado las reglas nuevas en Firestore › Reglas.' : msgErr(e)); }
     pintar();
   },
   nuevoUsr: d => {
@@ -930,14 +1222,16 @@ function leerLogin() {
   return L;
 }
 function setRuta(o, ruta, v) { const p = ruta.split('.'); let x = o; for (let i = 0; i < p.length - 1; i++) x = x[p[i]]; x[p[p.length - 1]] = v; }
-async function leerArchivoPub(file) {
-  S.ui.pub = { nombre: file.name };
-  try {
-    const d = JSON.parse(await file.text());
-    if (d.app !== 'action-coberturas' || !Array.isArray(d.vendedores) || !Array.isArray(d.sucursales)) throw new Error('Este archivo no es el que exporta Control de Coberturas (botón "Exportar para la app").');
-    if (!d.fecha || !d.mes) throw new Error('Al archivo le falta la fecha del avance.');
-    S.ui.pub.d = d;
-  } catch (e) { S.ui.pub.err = e.message.startsWith('Unexpected') ? 'No se pudo leer el archivo (no es un .json válido).' : e.message; }
+async function leerArchivosPub(files) {
+  const P = S.ui.pub = {};
+  for (const file of files) {
+    try {
+      const d = JSON.parse(await file.text());
+      if (d.app === 'action-coberturas' && Array.isArray(d.vendedores) && Array.isArray(d.sucursales)) { if (!d.fecha || !d.mes) throw new Error('Al archivo de coberturas le falta la fecha del avance.'); P.d = d; }
+      else if (d.app === 'action-ventas' && Array.isArray(d.sucursales)) { if (!d.mes) throw new Error('Al archivo de ventas le falta el mes.'); P.v = d; }
+      else throw new Error(`"${file.name}" no es un archivo de "Exportar para la app".`);
+    } catch (e) { P.err = e.name === 'SyntaxError' ? `No se pudo leer "${file.name}": no es un archivo válido.` : e.message; }
+  }
   pintar();
 }
 
@@ -957,7 +1251,8 @@ function eventos() {
   });
   document.addEventListener('change', e => {
     const el = e.target;
-    if (el.dataset.file === 'pub' && el.files && el.files[0]) leerArchivoPub(el.files[0]);
+    if (el.dataset.file === 'pub' && el.files && el.files[0]) leerArchivosPub([...el.files]);
+    if (el.dataset.enl && S.ui.pub) { S.ui.pub.enl = Object.assign({}, S.docs['admin/enlaces'], S.ui.pub.enl, { [el.dataset.enl]: el.value }); pintar(); }
     if (el.dataset.fs && S.form) { const l = new Set(S.form.sucursales || []); el.checked ? l.add(el.dataset.fs) : l.delete(el.dataset.fs); S.form.sucursales = [...l]; }
     if (el.dataset.f && S.form) {
       S.form[el.dataset.f] = el.value;

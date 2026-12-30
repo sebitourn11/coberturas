@@ -198,3 +198,70 @@ export async function pdfMatriz({ sucNombre, vends, avance, dia }) {
   if (pri) return null;
   numerar(c, M); return doc.output('blob');
 }
+
+/* ---------------- ventas ---------------- */
+const PLA = n => '$' + Math.round(Number(n) || 0).toLocaleString('es-AR');
+const P1 = v => ((Number(v) || 0) * 100).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+const colorV = (av, id) => av >= 1 ? OKT : av >= id * .95 ? CET : MAT;
+// Avance de ventas, como la imagen que se mandaba: la fila del supervisor sale solo si viene "sup"
+export async function pdfVentas({ D, P, nom, sup, otro, vid, zona }) {
+  const c = await nuevoDoc(), { doc, W, H } = c, M = 10, CW = W - 2 * M;
+  franja(c, 24, M, 'Avance de Objetivos de Ventas · ' + nom, P.periodo + (D.diasT > 0 ? '   ·   Día hábil ' + D.diasT + ' de ' + D.diasM + (D.diasR > 0 ? '   ·   ' + (D.diasR === 1 ? 'queda 1 día' : 'quedan ' + D.diasR + ' días') : '') : '   ·   ' + D.diasM + ' días hábiles') + (P.hasta ? '   ·   facturado hasta el ' + FE(P.hasta) : ''));
+  let y = 29; const gw = 4, cw = (CW - 4 * gw) / 5;
+  [['OBJETIVO', PLA(D.objetivo), TINTA], ['VENDIDO', PLA(D.vendido), TINTA], ['AVANCE', D.objetivo > 0 ? P1(D.avance) : '-', colorV(D.avance, D.idealPct)], ['FALTA', PLA(D.falta), TINTA], ['IDEAL A LA FECHA', PLA(D.ideal), TINTA]].forEach(([l, v, col], i) => {
+    const x = M + i * (cw + gw); doc.setFillColor(...ZEB); doc.setDrawColor(...LINEA); doc.setLineWidth(.2); doc.roundedRect(x, y, cw, 15, 1.6, 1.6, 'FD');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); doc.setTextColor(...GRIS); doc.text(l, x + 4, y + 5); doc.setFontSize(13); doc.setTextColor(...col); doc.text(v, x + 4, y + 11.8);
+  });
+  y += 18.5; const av = Math.max(0, Math.min(1, D.avance));
+  doc.setFillColor(...LINEA); doc.roundedRect(M, y, CW, 4.5, 2.2, 2.2, 'F'); if (av > .02) { doc.setFillColor(...(D.avance >= 1 ? [30, 150, 80] : D.avance >= D.idealPct * .95 ? [226, 163, 0] : ROJO)); doc.roundedRect(M, y, CW * av, 4.5, 2.2, 2.2, 'F'); }
+  y += 8;
+  const T = [['Vendedor', 57, OSC], ['Objetivo', 0, [73, 104, 148]], ['% premio', -15, [73, 104, 148]], ['Vendido', 0, [48, 121, 82]], ['Avance', -17, [48, 121, 82]], ['Falta', 0, [160, 113, 40]], ['Ideal a fecha', 0, [160, 113, 40]], ['Ideal/día rest.', 0, [160, 113, 40]], ['Premio', 0, [158, 62, 88]], ['Comisión', 0, [158, 62, 88]], ['Total a cobrar', 0, [158, 62, 88]]];
+  const TI = [null, [234, 240, 249], [234, 240, 249], [230, 244, 235], [230, 244, 235], [252, 242, 224], [252, 242, 224], [252, 242, 224], [252, 231, 236], [252, 231, 236], [247, 216, 223]];
+  const fijo = T.reduce((a, k) => a + Math.abs(k[1]), 0), wr = (CW - fijo) / T.filter(k => !k[1]).length, w = T.map(k => k[1] ? Math.abs(k[1]) : wr), xs = []; w.reduce((a, q) => { xs.push(a); return a + q; }, M);
+  const n = D.filas.length + D.extras.length + 2 + (sup ? 1 : 0) + (sup && otro ? 1 : 0), rh = Math.min(9, (H - 16 - y) / n), fs = Math.min(8.4, rh * 1.15);
+  const cel = (i, t, col, bold) => { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(fs); doc.setTextColor(...col); const b = y + rh / 2 + fs * .125; if (!i) doc.text(recortar(doc, t, w[0] - 4), xs[0] + 2, b); else doc.text(String(t), xs[i] + w[i] - 1.6, b, { align: 'right' }); };
+  T.forEach((k, i) => { doc.setFillColor(...k[2]); doc.rect(xs[i], y, w[i], rh, 'F'); cel(i, k[0], [255, 255, 255], true); }); y += rh;
+  const fila = (v, o = {}) => {
+    v.forEach((t, i) => { const f = i ? TI[i] : o.f0; if (f) { doc.setFillColor(...f); doc.rect(xs[i], y, w[i], rh, 'F'); } });
+    v.forEach((t, i) => cel(i, t, i === 4 && o.av != null ? colorV(o.av, D.idealPct) : i === 0 && o.c0 ? o.c0 : o.gris ? GRIS : TINTA, o.b || i === 4 || i === 10));
+    doc.setDrawColor(...LINEA); doc.setLineWidth(.15); doc.line(M, y + rh, M + CW, y + rh);
+    if (o.marca) { doc.setDrawColor(...ROJO); doc.setLineWidth(.7); doc.rect(M, y + .3, CW, rh - .6, 'S'); } y += rh;
+  };
+  const com = x => x > 0 ? PLA(x) : 'Sin comisión', pc = v => Math.round(v * 100) + '%';
+  D.filas.forEach(f => fila([(f.pos + 1) + 'º  ' + f.nombre, PLA(f.objetivo), pc(f.escPct), PLA(f.vendido), P1(f.avance), PLA(f.falta), PLA(f.ideal), PLA(f.idealDia), PLA(f.premio), com(f.exced), PLA(f.total)], { av: f.avance, marca: vid && f.vid === vid, b: vid && f.vid === vid }));
+  const t = D.tot; fila(['TOTAL VENDEDORES', PLA(t.objetivo), '', PLA(t.vendido), P1(t.avance), PLA(t.falta), PLA(t.ideal), PLA(t.idealDia), PLA(t.premio), com(t.exced), PLA(t.total)], { av: t.avance, b: true, f0: OSC, c0: [255, 255, 255] });
+  D.extras.forEach(e => fila([e.nombre, '-', '-', PLA(e.vendido), '-', '-', '-', '-', '-', '-', '-'], { gris: true }));
+  if (sup) {
+    fila([zona ? 'SUPERVISOR VA · zona nueva' : 'SUPERVISOR (total sucursal)', PLA(D.objetivo), pc(sup.pct), PLA(D.vendido), P1(D.avance), PLA(D.falta), PLA(D.ideal), PLA(D.idealDia), PLA(sup.premio), com(sup.exced), PLA(sup.total)], { av: D.avance, b: true, f0: [255, 240, 200] });
+    if (otro) {
+      const va = zona ? otro : sup, zn = zona ? sup : otro; doc.setFillColor(255, 240, 200); doc.rect(M, y, CW, rh, 'F'); cel(0, 'SUPERVISOR VA · TOTAL', TINTA, true);
+      doc.setFont('helvetica', 'normal'); doc.text('Villa Ángela ' + PLA(va.total) + '  +  zona nueva ' + PLA(zn.total), xs[1] + 2, y + rh / 2 + fs * .125);
+      cel(8, PLA(va.premio + zn.premio), TINTA, true); cel(9, com(va.exced + zn.exced), TINTA, true); cel(10, PLA(va.total + zn.total), TINTA, true); y += rh;
+    }
+  }
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...GRIS); doc.text('Avance: verde llegó al objetivo   ·   amarillo va al ritmo del mes   ·   rojo atrasado', M, H - 4);
+  numerar(c, M); return doc.output('blob');
+}
+// Ficha "Tu objetivo del mes": una hoja por vendedor
+export async function pdfFichas({ fichas, nom }) {
+  const c = await nuevoDoc(), { doc, W, H } = c, M = 14, CW = W - 2 * M;
+  fichas.forEach((F, i) => {
+    if (i) doc.addPage(); const ant = F.periodoAnterior || 'el mes anterior';
+    franja(c, 26, M, 'Tu objetivo de ' + F.periodo, nom + '   ·   ' + F.dias + ' días hábiles');
+    doc.setTextColor(...TINTA); doc.setFont('helvetica', 'bold'); doc.setFontSize(24); doc.text(F.nombre, M, 43);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(11.5); doc.setTextColor(...GRIS); doc.text('Puesto ' + (F.pos + 1) + 'º, con el ' + Math.round(F.escPct * 100) + '% de la base, según lo vendido en ' + ant, M, 51);
+    const g = 6, w = (CW - 2 * g) / 3;
+    [['Vendiste en ' + ant, PLA(F.anterior), P1(F.part) + ' de la ' + (F.zona ? 'zona' : 'sucursal'), [234, 240, 249], TINTA], ['Tu objetivo de ' + F.periodo, PLA(F.objetivo), (F.variacion >= 0 ? '+' : '') + P1(F.variacion) + ' contra ' + ant, [252, 228, 228], ROJO], ['Si llegás al 100% cobrás', PLA(F.premio100), 'premio sobre la base', [224, 243, 231], OKT]].forEach(([a, b, d, f, col], k) => {
+      const x = M + k * (w + g); doc.setFillColor(...f); doc.roundedRect(x, 58, w, 33, 3, 3, 'F'); doc.setTextColor(...GRIS); doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.text(a, x + 6, 67);
+      doc.setTextColor(...col); doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.text(b, x + 6, 78); doc.setTextColor(...GRIS); doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(d, x + 6, 86);
+    });
+    let y = 103;
+    [['Para llegar necesitás vender por día hábil', PLA(F.porDia)], ['Por semana (5 días)', PLA(F.porDia * 5)], ['Tu premio (' + Math.round(F.escPct * 100) + '%) se calcula sobre la base de', PLA(F.basicoVend)], ['Objetivo de la ' + (F.zona ? 'zona' : 'sucursal'), PLA(F.objSuc)],
+      ['Si superás el objetivo, además cobrás', (F.excVendPct * 100).toLocaleString('es-AR', { maximumFractionDigits: 2 }) + '% del excedente sin IVA'], ['Si no llegás, el premio se paga', 'en proporción a tu avance']].forEach(([a, b]) => {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(12.5); doc.setTextColor(...TINTA); doc.text(a, M, y); doc.setFont('helvetica', 'bold'); doc.text(b, W - M, y, { align: 'right' });
+      doc.setDrawColor(...LINEA); doc.setLineWidth(.2); doc.line(M, y + 4, W - M, y + 4); y += 12;
+    });
+    if (F.modoPremio === 'actual') { doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(...GRIS); doc.text('Durante el mes, el puesto y el % de premio cambian según lo que vaya vendiendo cada uno.', M, y); }
+  });
+  numerar(c, M, 'Documento informativo'); return doc.output('blob');
+}
