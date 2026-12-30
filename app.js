@@ -803,9 +803,9 @@ function opsHistCob(d) {
 }
 
 /* ============================ administración ============================ */
-function navAdmin() { return [['sucs', '🏢', 'Sucursales'], ['marcas', '⏳', 'A confirmar'], ['pub', '⬆️', 'Publicar'], ['usr', '👤', 'Usuarios']]; }
+function navAdmin() { return [['sucs', '📊', 'Resumen'], ['marcas', '⏳', 'A confirmar'], ['pub', '⬆️', 'Publicar'], ['usr', '👤', 'Usuarios']]; }
 function vistaAdmin(sc, avance) {
-  const r = { titulo: 'Coberturas', sub: 'Administración · ' + (S.user.email || ''), nav: navAdmin() };
+  const r = { titulo: sc.tab === 'sucs' ? 'Resumen' : 'Administración', sub: sc.tab === 'sucs' ? (R().suc === 'emp' ? 'Toda la empresa' : nombreSuc(R().suc)) : (S.user.email || ''), nav: navAdmin() };
   const idx = ver('admin/indice');
   let h = '';
   if (sc.tab === 'pub') h = adminPublicar(avance, idx);
@@ -815,27 +815,138 @@ function vistaAdmin(sc, avance) {
   else if (sc.tab === 'marcas') {
     const l = []; (idx && idx.sucursales || []).forEach(s => (idx.vendedores || []).filter(v => v.sucursal === s.id).forEach(v => l.push({ id: v.id, nombre: v.nombre, grupo: nombreSuc(s.id, s) })));
     h = panelMarcas(l, avance, true);
-  } else h = adminSucursales(idx, avance);
+  } else h = adminResumen(idx || {}, avance);
   return Object.assign(r, { cuerpo: h });
 }
-function adminSucursales(idx, avance) {
-  const P = ver('publico/ventas');
-  let h = `<div class="card row"><div class="sp"><div>🥤 <b>Coberturas al ${fDMA(avance.fecha)}</b></div><div>💵 <b>${P ? 'Ventas ' + esc(P.periodo) + (P.hasta ? ' al ' + fDM(P.hasta) : '') : 'Ventas sin publicar'}</b></div></div>
-    <button class="btn chico sec" data-a="verComoMenu">👁 Ver como…</button></div>`;
-  (idx && idx.sucursales || []).forEach(s => {
-    const D = ver('sucursales/' + s.id);
-    h += `<div class="card" data-a="abrirSuc" data-s="${esc(s.id)}" style="cursor:pointer"><div class="row"><div class="sp"><b>${s.zona ? '🆕' : '🏢'} ${esc(nombreSuc(s.id, s))}</b>${s.zona ? ' <span class="small muted">(parte de Villa Ángela)</span>' : ''}
-      <div class="small muted">${D ? `${fmtN(D.padron)} clientes · ${D.vendedores.length} vendedores` : 'cargando…'}</div></div>
-      ${D ? `<div style="text-align:right"><div class="num" style="font-weight:800">${D.cumplidos}/${D.totalInd}</div><div class="small" style="color:var(--ok);font-weight:700">${fmtP(D.premioSup)}</div></div>` : ''}<span class="muted">›</span></div>
-      ${D ? `<div style="margin-top:10px">${barra(D.cumplidos, D.totalInd)}</div>` : ''}${P ? (W => W ? `<div class="row small" style="margin-top:10px"><span class="sp">💵 Ventas: ${plata(W.vendido)}</span>${pillV(W.avance, W.idealPct, W.objetivo)}</div>` : '')(ver('ventas/' + s.id)) : ''}</div>`;
-  });
+/* ============================ resumen de la empresa (administración) ============================ */
+// Los totales de "Empresa" suman las tres: San Martín, Villa Ángela y la Zona Nueva (siempre se ven separadas abajo).
+const COLSUC = ['c1', 'c2', 'c3'];
+const R = () => S.ui.res || (S.ui.res = { suc: 'emp', vm: 'av', op: {}, est: 'cerca', mes: null });
+const abr = k => !!R().op[k];
+const flecha = k => `<span class="chev">${abr(k) ? '▾' : '›'}</span>`;
+const plataC = n => { n = Number(n) || 0; return Math.abs(n) >= 1e6 ? '$' + (n / 1e6).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: Math.abs(n) >= 1e8 ? 0 : 1 }) + ' M' : plata(n); };
+const estInd = (i, D) => i.dada || (i.obj > 0 && i.cub >= i.obj) ? 'ok' : estadoFalta(i.obj - i.cub, umbralSuc(D)) === 'cerca' ? 'cerca' : 'mal';
+const NEST = { ok: ['🟢', 'cumplidos'], cerca: ['🟡', 'cerca'], mal: ['🔴', 'lejos'] };
+function adminResumen(idx, avance) {
+  const P = ver('publico/ventas'), r = R(), todas = (idx.sucursales || []).slice();
+  if (r.suc !== 'emp' && !todas.some(s => s.id === r.suc)) r.suc = 'emp';
+  const L = todas.map((s, i) => ({ id: s.id, n: nombreSuc(s.id, s), zona: s.zona, col: COLSUC[i % 3], C: ver('sucursales/' + s.id), V: P ? ver('ventas/' + s.id) : null, U: P ? ver('ventasSup/' + s.id) : null }));
+  const emp = r.suc === 'emp', X = emp ? L : L.filter(x => x.id === r.suc);
+  let h = `<div class="chips c4">${[{ id: 'emp', n: 'Empresa' }].concat(L).map(x => `<button class="chip ${r.suc === x.id ? 'on' : ''}" data-a="resSuc" data-s="${esc(x.id)}">${esc(x.n)}</button>`).join('')}</div>
+    <div class="row small muted" style="margin:0 4px 10px"><span class="sp">🥤 al ${fDM(avance.fecha)}${P ? ` · 💵 ${P.hasta ? 'al ' + fDM(P.hasta) : esc(P.periodo)}` : ''}</span><button class="btn chico sec" data-a="verComoMenu">👁 Ver como…</button></div>`;
+  if (L.some(x => x.C === undefined || (P && (x.V === undefined || x.U === undefined)))) return h + cargando();
+  h += resVentas(X, emp, P) + resCob(X, emp, P, avance) + resPagos(X, emp, P, avance) + resMeses(L, X, emp) + resActividad(X, avance);
+  h += emp ? `<h3>🏢 Entrar a una sucursal</h3><div class="card pl">${L.map(x => `<div class="pos" data-a="abrirSuc" data-s="${esc(x.id)}"><div class="row"><span class="med">${x.zona ? '🆕' : '🏢'}</span><div class="sp"><b>${esc(x.n)}</b><div class="small muted">${x.C ? `${fmtN(x.C.padron)} clientes · ${x.C.vendedores.length} vendedores` : ''}</div></div><span class="chev">›</span></div></div>`).join('')}</div>`
+    : `<button class="btn blk sec" data-a="abrirSuc" data-s="${esc(X[0].id)}">Entrar a ${esc(X[0].n)} ›</button>`;
   return h;
+}
+// barra de avance con la línea del 100%: la escala se estira si alguno la pasó
+function filaAv(o, max) {
+  const m = Math.max(1.05, max), e = estV(o.av, o.ideal);
+  return `<div class="gb"><i class="${e === 'ok' ? 'ok' : e === 'cerca' ? 'cerca' : 'mal'}" style="width:${o.av > 0 ? Math.max(1, Math.min(100, o.av / m * 100)).toFixed(1) : 0}%"></i><em style="left:${(100 / m).toFixed(1)}%"></em></div>`;
+}
+const filaMag = (v, max, col) => `<div class="gb"><i class="${col || 'c1'}" style="width:${v > 0 ? Math.max(1, v / Math.max(1, max) * 100).toFixed(1) : 0}%"></i></div>`;
+function resVentas(X, emp, P) {
+  const r = R(), Y = X.filter(x => x.V);
+  if (!P || !Y.length) return `<div class="card">${vacio('💵', 'Todavía no hay ventas publicadas')}</div>`;
+  const s = Y.reduce((a, x) => ({ o: a.o + x.V.objetivo, v: a.v + x.V.vendido, i: a.i + x.V.ideal, p: a.p + (x.V.diasT > 0 ? x.V.vendido / x.V.diasT * x.V.diasM : 0), f: a.f + x.V.falta }), { o: 0, v: 0, i: 0, p: 0, f: 0 });
+  const av = s.o > 0 ? s.v / s.o : 0, id = s.o > 0 ? s.i / s.o : 0, falta = Math.max(0, s.o - s.v), arr = Y.every(x => !(x.V.diasT > 0));
+  let h = `<div class="card"><div class="row"><h2 class="sp" style="margin:0">💵 Ventas · ${esc(P.periodo)}</h2>${pillV(av, id, s.o)}</div>
+    <div class="hero num">${plata(s.v)}</div>${barraV(av, id)}
+    <div class="dts sb" style="margin-top:12px">${dato('🎯 Objetivo', plata(s.o))}${dato('📉 Falta', falta > 0 ? plata(falta) : '✓ Nada', falta > 0 ? '' : 'ok')}${dato('📅 Ideal a la fecha', plata(s.i))}${arr ? dato('📆 Días hábiles', Y[0].V.diasM) : dato('🔮 A este ritmo cierra', plata(s.p))}</div>
+    <div class="seg">${[['av', 'Avance'], ['v', 'Vendido']].map(([k, t]) => `<button class="${r.vm === k ? 'on' : ''}" data-a="resVm" data-k="${k}">${t}</button>`).join('')}</div>`;
+  const vend = (x, max) => {
+    const F = x.V.filas, mx = r.vm === 'av' ? Math.max(...F.map(f => f.avance)) : Math.max(...F.map(f => f.vendido));
+    return F.map(f => {
+      const k = 'vv:' + f.vid;
+      return `<div class="gf" data-a="resOp" data-k="${esc(k)}"><div class="row"><span class="med ch">${puesto(f.pos)}</span><span class="sp gn">${esc(titulo(f.nombre))}</span><b class="num">${r.vm === 'av' ? pctV(f.avance) : plataC(f.vendido)}</b>${flecha(k)}</div>${r.vm === 'av' ? filaAv({ av: f.avance, ideal: x.V.idealPct }, mx) : filaMag(f.vendido, mx, x.col)}
+        ${abr(k) ? `<div class="dts">${dato('🎯 Objetivo', plata(f.objetivo))}${dato('🛒 Vendido', plata(f.vendido))}${dato('📉 Falta', plata(f.falta))}${dato('👉 Por día que queda', plata(f.idealDia))}${dato('🏆 Premio', plata(f.premio))}${dato('➕ Comisión', f.exced > 0 ? plata(f.exced) : 'Sin comisión')}</div><button class="lnk" data-a="resVend" data-v="${esc(f.vid)}">Ver todo de ${esc(titulo(f.nombre))} ›</button>` : ''}</div>`;
+    }).join('') + x.V.extras.map(e => `<div class="gf ex"><div class="row"><span class="med ch">🏪</span><span class="sp">${esc(titulo(e.nombre))}</span><span class="num">${plataC(e.vendido)}</span></div></div>`).join('');
+  };
+  if (emp) {
+    const mx = r.vm === 'av' ? Math.max(...Y.map(x => x.V.avance)) : Math.max(...Y.map(x => x.V.vendido));
+    Y.forEach(x => {
+      const k = 'vs:' + x.id;
+      h += `<div class="gf" data-a="resOp" data-k="${esc(k)}"><div class="row"><b class="sp">${esc(x.n)}</b><b class="num">${r.vm === 'av' ? pctV(x.V.avance) : plataC(x.V.vendido)}</b>${flecha(k)}</div>${r.vm === 'av' ? filaAv({ av: x.V.avance, ideal: x.V.idealPct }, mx) : filaMag(x.V.vendido, mx, x.col)}
+        <div class="small muted num" style="margin-top:4px">${r.vm === 'av' ? `${plataC(x.V.vendido)} de ${plataC(x.V.objetivo)}` : `Objetivo ${plataC(x.V.objetivo)}`}${x.V.diasT > 0 ? ` · día ${x.V.diasT} de ${x.V.diasM}` : ''}</div></div>${abr(k) ? `<div class="sub2">${vend(x)}</div>` : ''}`;
+    });
+  } else h += vend(Y[0]);
+  return h + (r.vm === 'av' ? `<div class="small muted" style="margin-top:8px">┃ La línea marca el 100% del objetivo. 👆 Tocá para ver más.</div>` : `<div class="small muted" style="margin-top:8px">👆 Tocá para ver más.</div>`) + `</div>`;
+}
+function resCob(X, emp, P, avance) {
+  const r = R(), Y = X.filter(x => x.C); if (!Y.length) return '';
+  const T = Y.map(x => { const l = x.C.inds.filter(i => !i.info).map(i => ({ i, e: estInd(i, x.C), x })); return { x, l, n: e => l.filter(q => q.e === e).length }; });
+  const tot = e => T.reduce((a, t) => a + t.n(e), 0), n = T.reduce((a, t) => a + t.l.length, 0);
+  let h = `<div class="card"><h2 style="margin:0">🥤 Coberturas · indicadores cumplidos</h2>${P && P.mes > avance.mes ? `<div class="aviso inf" style="margin:8px 0 0">🗓️ Son las del cierre de ${esc(mesNombre(avance.mes))}: todavía no hay un avance de ${esc(mesNombre(P.mes))}.</div>` : ''}<div class="hero num">${fmtN(tot('ok'))}<span class="hs"> de ${fmtN(n)}</span></div>`;
+  T.forEach(t => {
+    h += `<div style="margin-top:12px"><div class="row" style="margin-bottom:5px"><b class="sp">${esc(t.x.n)}</b><span class="num small"><b>${t.n('ok')}</b> de ${t.l.length} · 🏪 ${fmtN(t.x.C.padron)}</span></div>
+      <div class="ap">${['ok', 'cerca', 'mal'].filter(e => t.n(e)).map(e => `<button class="${e} ${r.est === e ? 'on' : ''}" style="flex:${t.n(e)}" data-a="resEst" data-e="${e}" title="${NEST[e][1]}">${t.n(e)}</button>`).join('')}</div></div>`;
+  });
+  h += `<div class="seg" style="margin-top:14px">${['cerca', 'mal', 'ok'].map(e => `<button class="${r.est === e ? 'on' : ''}" data-a="resEst" data-e="${e}">${NEST[e][0]} ${e === 'ok' ? 'Cumplidos' : e === 'cerca' ? 'Cerca' : 'Lejos'} (${tot(e)})</button>`).join('')}</div>`;
+  const l = T.flatMap(t => t.l).filter(q => q.e === r.est).sort((a, b) => (a.i.obj - a.i.cub) - (b.i.obj - b.i.cub)), max = abr('ctodos') ? l.length : 6;
+  if (!l.length) h += `<div class="small muted" style="padding:10px 2px">Ninguno en este grupo.</div>`;
+  l.slice(0, max).forEach(q => {
+    const k = 'ci:' + q.x.id + q.i.k, um = umbralSuc(q.x.C), f = q.e === 'ok' ? 0 : q.i.obj - q.i.cub;
+    h += `<div class="gf" data-a="resOp" data-k="${esc(k)}"><div class="row"><span class="ico">${iconoInd(q.i.n)}</span><div class="sp" style="min-width:0"><b class="gn">${esc(q.i.n)}</b><div class="small muted num">${emp ? esc(q.x.n) + ' · ' : ''}${fmtN(q.i.cub)} de ${fmtN(q.i.obj)}${q.i.dada ? ' · dado por cumplido' : ''}</div></div>${pillFalta(f, um, '🟢 cumplido')}${flecha(k)}</div>
+      ${abr(k) ? `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Tiene</th><th class="r">Objetivo</th><th class="r">Falta</th></tr>${q.x.C.vendedores.map(v => { const z = (v.inds || []).find(w => w.k === q.i.k) || {}, o = Number(z.obj) || 0, c = Number(z.cub) || 0, g = Math.max(0, o - c), st = o > 0 ? estadoFalta(g, FALTA_VEND) : 'ok'; return `<tr><td>${esc(titulo(v.nombre))}</td><td class="r num">${fmtN(c)}</td><td class="r num">${fmtN(o)}</td><td class="r"><span class="fv ${st === 'ok' ? 'ok' : st === 'cerca' ? 'cerca' : 'mal'}">${st === 'ok' ? '✓' : fmtN(g)}</span></td></tr>`; }).join('')}</table>` : ''}</div>`;
+  });
+  if (l.length > 6) h += `<button class="lnk" data-a="resOp" data-k="ctodos">${abr('ctodos') ? 'Ver menos' : `Ver los ${l.length} ▾`}</button>`;
+  if (emp && T.length > 1) {
+    const nom = []; T.forEach(t => t.l.forEach(q => { if (!nom.includes(q.i.n)) nom.push(q.i.n); }));
+    h += `<button class="btn chico sec blk" style="margin-top:10px" data-a="resOp" data-k="cmp">${abr('cmp') ? '▾ Ocultar la comparación' : '🔍 Comparar las sucursales indicador por indicador'}</button>`;
+    if (abr('cmp')) h += `<table class="tb vt" style="margin-top:8px"><tr><th>Falta en…</th>${T.map(t => `<th class="r">${esc(t.x.n.replace('Zona Nueva', 'Z. Nueva').replace('San Martín', 'S. Martín').replace('Villa Ángela', 'V. Ángela'))}</th>`).join('')}</tr>${nom.map(m => `<tr><td>${iconoInd(m)} ${esc(m)}</td>${T.map(t => { const q = t.l.find(w => w.i.n === m); return `<td class="r">${q ? `<span class="fv ${q.e}">${q.e === 'ok' ? '✓' : fmtN(q.i.obj - q.i.cub)}</span>` : '<span class="muted">–</span>'}</td>`; }).join('')}</tr>`).join('')}</table>`;
+  }
+  return h + `</div>`;
+}
+function resPagos(X, emp, P, avance) {
+  const Y = X.filter(x => x.C);
+  if (!P || P.mes !== avance.mes) return `<div class="card"><h2>💰 Lo que se paga en premios</h2><div class="small muted">Aparece cuando las coberturas y las ventas publicadas son del mismo mes.</div></div>`;
+  const G = Y.map(x => {
+    const m = new Map(); x.C.vendedores.forEach(v => m.set(v.id, { n: titulo(v.nombre), c: Number(v.premio) || 0, v: 0 }));
+    (x.V ? x.V.filas : []).forEach(f => { const q = m.get(f.vid) || { n: titulo(f.nombre), c: 0, v: 0 }; q.v = f.total; m.set(f.vid, q); });
+    const l = [...m.values()].sort((a, b) => b.c + b.v - a.c - a.v); l.push({ n: 'Supervisor', sup: 1, c: Number(x.C.premioSup) || 0, v: x.U ? Number(x.U.total) || 0 : 0 });
+    return { x, l, c: l.reduce((a, q) => a + q.c, 0), v: l.reduce((a, q) => a + q.v, 0) };
+  });
+  const c = G.reduce((a, g) => a + g.c, 0), v = G.reduce((a, g) => a + g.v, 0), sup = G.reduce((a, g) => a + g.l.filter(q => q.sup).reduce((b, q) => b + q.c + q.v, 0), 0), mx = Math.max(...G.map(g => g.c + g.v), 1);
+  const barra2 = (a, b, m) => `<div class="gb"><i class="c1" style="width:${(a / m * 100).toFixed(1)}%"></i><i class="c2" style="left:calc(${(a / m * 100).toFixed(1)}% + 2px);width:calc(${(b / m * 100).toFixed(1)}% - 2px)"></i></div>`;
+  const gente = g => { const m = Math.max(...g.l.map(q => q.c + q.v), 1); return g.l.map(q => `<div class="gf ex"><div class="row"><span class="sp gn">${q.sup ? '👔 <b>Supervisor</b>' : '🧑‍💼 ' + esc(q.n)}</span><b class="num">${plata(q.c + q.v)}</b></div>${barra2(q.c, q.v, m)}<div class="small muted num" style="margin-top:3px">🥤 ${plata(q.c)} · 💵 ${plata(q.v)}</div></div>`).join(''); };
+  let h = `<div class="card"><h2 style="margin:0">💰 Lo que se paga en premios</h2><div class="hero num">${plata(c + v)}</div><div class="small muted">Vendedores ${plata(c + v - sup)} · ${emp ? 'Supervisores' : 'Supervisor'} ${plata(sup)}</div>
+    <div class="leg"><span><i class="c1"></i>Coberturas <b class="num">${plata(c)}</b></span><span><i class="c2"></i>Ventas <b class="num">${plata(v)}</b></span></div>`;
+  if (emp) G.forEach(g => { const k = 'pg:' + g.x.id; h += `<div class="gf" data-a="resOp" data-k="${esc(k)}"><div class="row"><b class="sp">${esc(g.x.n)}</b><b class="num">${plata(g.c + g.v)}</b>${flecha(k)}</div>${barra2(g.c, g.v, mx)}</div>${abr(k) ? `<div class="sub2">${gente(g)}</div>` : ''}`; });
+  else h += abr('pgente') ? gente(G[0]) + `<button class="lnk" data-a="resOp" data-k="pgente">Ocultar</button>` : `<div class="gf ex">${barra2(c, v, c + v || 1)}</div><button class="lnk" data-a="resOp" data-k="pgente">Ver cuánto cobra cada uno ▾</button>`;
+  return h + `<div class="small muted" style="margin-top:8px">Es lo que van cobrando con lo publicado hasta hoy.${emp ? ' El supervisor de Villa Ángela también cobra lo de la Zona Nueva.' : ''}</div></div>`;
+}
+function resMeses(L, X, emp) {
+  const r = R(), H = X.map(x => ({ x, l: verCol('histSuc/' + x.id + '/m') })); if (H.some(q => q.l === undefined)) return `<div class="card">${cargando('Buscando los meses…')}</div>`;
+  const ms = [...new Set(H.flatMap(q => q.l.filter(d => d.data.ven && d.data.ven.vendido > 0).map(d => d.id)))].sort().slice(-12); if (!ms.length) return '';
+  const act = (S.docs['publico/ventas'] || {}).mes, D = ms.map(m => { const p = H.map(q => { const d = q.l.find(z => z.id === m); return { x: q.x, v: d && d.data.ven, c: d && d.data.cob }; }); const con = p.filter(q => q.v && q.v.objetivo > 0); return { m, p, t: p.reduce((a, q) => a + (q.v ? q.v.vendido : 0), 0), o: con.reduce((a, q) => a + q.v.objetivo, 0), vo: con.reduce((a, q) => a + q.v.vendido, 0) }; });
+  const mx = Math.max(...D.map(d => Math.max(d.t, d.o))), sel = D.find(d => d.m === r.mes) || D[D.length - 1], ant = D[D.indexOf(sel) - 1], corto = m => MESES[+m.slice(5) - 1].slice(0, 3);
+  let h = `<div class="card"><h2 style="margin:0 0 4px">📈 Ventas mes a mes</h2>${emp ? `<div class="leg">${L.map(x => `<span><i class="${x.col}"></i>${esc(x.n)}</span>`).join('')}</div>` : ''}
+    <div class="cols">${D.map(d => `<button class="${d === sel ? 'on' : ''}" data-a="resMes" data-m="${d.m}" title="${esc(mesNombre(d.m))}: ${plata(d.t)}"><span class="cv num">${plataC(d.t)}</span><span class="cb">${d.o > 0 ? `<em style="bottom:${(d.o / mx * 100).toFixed(1)}%"></em>` : ''}<span class="pila" style="height:${(d.t / mx * 100).toFixed(1)}%">${d.p.filter(q => q.v && q.v.vendido > 0).reverse().map(q => `<i class="${q.x.col}" style="flex:${q.v.vendido}"></i>`).join('')}</span></span><span class="cm">${corto(d.m)}</span></button>`).join('')}</div>
+    <div class="small muted" style="margin:2px 0 10px">━ Objetivo del mes. 👆 Tocá una columna.</div>
+    <div class="det2"><b>${esc(mesNombre(sel.m).replace(/^./, q => q.toUpperCase()))}</b>${sel.m === act ? ' <span class="pill inf">en curso</span>' : ''}
+      <div class="dts sb" style="margin-top:8px">${dato('🛒 Vendido', plata(sel.t))}${dato('🎯 Objetivo', sel.o > 0 ? plata(sel.o) : 'Sin dato')}${dato('📈 Avance', sel.o > 0 ? pctV(sel.vo / sel.o) : '–')}${ant ? dato('↔️ Contra ' + mesNombre(ant.m).split(' ')[0], (sel.t >= ant.t ? '+' : '') + pctV(sel.t / ant.t - 1), sel.t >= ant.t ? 'ok' : 'mal') : ''}</div>
+      ${emp || sel.p.some(q => q.c) ? `<table class="tb vt" style="margin-top:8px"><tr><th>${emp ? 'Sucursal' : ''}</th><th class="r">💵 Vendido</th><th class="r">Avance</th><th class="r">🥤 Cob.</th></tr>${sel.p.filter(q => q.v || q.c).map(q => `<tr><td>${esc(q.x.n)}</td><td class="r num">${q.v ? plataC(q.v.vendido) : '–'}</td><td class="r num">${q.v && q.v.objetivo > 0 ? pctV(q.v.vendido / q.v.objetivo) : '–'}</td><td class="r num">${q.c ? q.c.cumplidos + '/' + q.c.totalInd : '–'}</td></tr>`).join('')}</table>` : ''}
+      ${sel.p.some(q => q.v && !(q.v.objetivo > 0)) ? `<div class="small muted" style="margin-top:6px">${esc(sel.p.filter(q => q.v && !(q.v.objetivo > 0)).map(q => q.x.n).join(', '))} no tenía objetivo ese mes: su venta está en lo vendido, pero no en el avance.</div>` : ''}</div>`;
+  return h + `</div>`;
+}
+function resActividad(X, avance) {
+  const k = 'act', hoy = hoyISO(); let h = `<div class="card"><div class="row" data-a="resOp" data-k="${k}" style="cursor:pointer"><h2 class="sp" style="margin:0">👣 Qué marcaron hoy en la app</h2>${flecha(k)}</div>`;
+  if (!abr(k)) return h + `<div class="small muted" style="margin-top:4px">Visitas y ventas marcadas por cada vendedor. Tocá para ver.</div></div>`;
+  const vs = X.filter(x => x.C).flatMap(x => x.C.vendedores.map(v => ({ x, v, M: ver('marcas/' + avance.mes + '/v/' + v.id) })));
+  if (vs.some(q => q.M === undefined)) return h + cargando() + `</div>`;
+  const F = vs.map(q => { const M = q.M || {}; let t = 0; Object.values(M.ventas || {}).forEach(o => Object.values(o || {}).forEach(d => { if (d === hoy) t++; })); return { q, vis: Object.values(M.visitas || {}).filter(d => d === hoy).length, t, uso: !!(M.visitas || M.ventas) }; }).sort((a, b) => b.vis - a.vis || b.t - a.t);
+  const mx = Math.max(1, ...F.map(f => f.vis)), usa = F.filter(f => f.vis || f.t), no = F.filter(f => !f.vis && !f.t);
+  h += `<div class="dts sb" style="margin:10px 0">${dato('👣 Visitas de hoy', fmtN(F.reduce((a, f) => a + f.vis, 0)))}${dato('🛒 Ventas marcadas hoy', fmtN(F.reduce((a, f) => a + f.t, 0)))}</div>`;
+  usa.forEach(f => { h += `<div class="gf ex"><div class="row"><span class="sp gn">🧑‍💼 ${esc(titulo(f.q.v.nombre))}</span><span class="num small"><b>${pl(f.vis, 'visita', 'visitas')}</b> · ${pl(f.t, 'venta', 'ventas')}</span></div>${filaMag(f.vis, mx, f.q.x.col)}</div>`; });
+  if (no.length) h += `<div class="small muted" style="margin-top:10px">Sin marcas hoy: ${esc(no.map(f => titulo(f.q.v.nombre)).join(', '))}.</div>`;
+  return h + `</div>`;
 }
 function adminPublicar(avance, idx) {
   const V = ver('publico/ventas'), enl = ver('admin/enlaces');
   let h = `<div class="card"><h2>Publicar</h2>
     <p class="small muted" style="margin:0 0 12px">1) Tocá <b>Exportar para la app</b> en <b>Control de Coberturas</b> (Cargar datos) y en <b>Objetivos de Ventas</b> (Cargar ventas).<br>2) Elegí acá los archivos: podés subir los dos juntos o uno solo.<br>3) Revisá y tocá <b>Publicar</b>: todos lo ven al instante.</p>
-    <label class="btn blk sec" style="text-align:center">📄 Elegir archivos<input type="file" accept=".json,application/json" data-file="pub" multiple hidden></label>`;
+    <button class="btn blk sec" data-a="elegirPub">📄 Elegir archivos</button>`;
   const P = S.ui.pub;
   if (P && P.err) h += `<div class="err">${esc(P.err)}</div>`;
   const caja = x => `<div class="card" style="background:var(--suave);box-shadow:none;margin:12px 0 0">${x}</div>`, av = (t, c = '') => `<div class="aviso ${c}" style="margin:10px 0 0">${t}</div>`;
@@ -1093,6 +1204,12 @@ const ACC = {
   tab: d => { const sc = pantallaActual(); if (sc) { sc.tab = d.t; S.ui.abierto = null; if (d.t !== 'cli') S.ui.filtroInd = null; window.scrollTo(0, 0); pintar(); } },
   area: d => { const sc = pantallaActual(); if (!sc) return; const k = d.k === 'cob' ? undefined : d.k; if (sc.area === k) return; sc.area = k; const v = sc.tipo === 'vend', P = S.docs['publico/ventas'], D = v && S.docs['ventas/' + sucDe(sc.id)];
     sc.tab = k === 'ven' ? (v ? (P && (!P.hasta || (D && !(D.vendido > 0))) ? 'obj' : 'mv') : (P && !P.hasta ? 'sf' : 'sv')) : k === 'hist' ? 'hist' : v ? (sc.modo === 'lectura' ? 'av' : 'dia') : 'suc'; S.ui.pos = S.ui.ficha = S.ui.hist = null; window.scrollTo(0, 0); pintar(); },
+  resSuc: d => { const r = R(); r.suc = d.s; r.op = {}; window.scrollTo(0, 0); pintar(); },
+  resOp: d => { const r = R(); r.op[d.k] = !r.op[d.k]; pintar(); },
+  resVm: d => { R().vm = d.k; pintar(); },
+  resEst: d => { R().est = d.e; R().op.ctodos = false; pintar(); },
+  resMes: d => { R().mes = d.m; pintar(); },
+  resVend: d => apilar({ tipo: 'vend', id: d.v, modo: 'lectura', area: 'ven', tab: 'mv' }),
   pos: d => { S.ui.pos = S.ui.pos === d.k ? null : d.k; pintar(); },
   ficha: d => { S.ui.ficha = S.ui.ficha === d.v ? null : d.v; pintar(); },
   hist: d => { S.ui.hist = S.ui.hist === d.m ? null : d.m; pintar(); },
@@ -1131,6 +1248,7 @@ const ACC = {
     try { await api.borrar('pruebas/' + av.mes + '/v/' + S.verComo.id); toast('Listo: borré las marcas de prueba.'); } catch (e) { toast(msgErr(e)); }
     cerrarHoja();
   },
+  elegirPub: () => $('#fpub').click(),
   async publicar() {
     const P = S.ui.pub; if (!P || !(P.d || P.v) || P.busy) return;
     P.busy = true; P.err = ''; pintar();
@@ -1251,7 +1369,7 @@ function eventos() {
   });
   document.addEventListener('change', e => {
     const el = e.target;
-    if (el.dataset.file === 'pub' && el.files && el.files[0]) leerArchivosPub([...el.files]);
+    if (el.dataset.file === 'pub' && el.files && el.files[0]) { const fs = [...el.files]; el.value = ''; leerArchivosPub(fs); }
     if (el.dataset.enl && S.ui.pub) { S.ui.pub.enl = Object.assign({}, S.docs['admin/enlaces'], S.ui.pub.enl, { [el.dataset.enl]: el.value }); pintar(); }
     if (el.dataset.fs && S.form) { const l = new Set(S.form.sucursales || []); el.checked ? l.add(el.dataset.fs) : l.delete(el.dataset.fs); S.form.sucursales = [...l]; }
     if (el.dataset.f && S.form) {
@@ -1272,6 +1390,7 @@ function eventos() {
 }
 (async () => {
   for (const id of ['capa', 'toasts']) if (!document.getElementById(id)) { const d = document.createElement('div'); d.id = id; document.body.appendChild(d); }
+  { const f = document.createElement('input'); f.type = 'file'; f.id = 'fpub'; f.accept = '.json,application/json'; f.multiple = true; f.hidden = true; f.dataset.file = 'pub'; document.body.appendChild(f); }
   eventos();
   try { api = window.__crearMock ? window.__crearMock({ BORRAR, AHORA }) : await apiFirebase(); }
   catch (e) { $('#app').innerHTML = `<div class="acceso"><h1>No se pudo abrir</h1><p class="muted">${esc(e.message)}</p><button class="btn" data-a="recargar">Reintentar</button></div>`; return; }
