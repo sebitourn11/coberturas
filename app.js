@@ -122,7 +122,7 @@ function verCol(path) {
   }
   return S.docs[k];
 }
-function reiniciarUI() { Object.assign(S.ui, { q: '', filtro: 'todos', filtroInd: null, dia: null, abierto: null, indSuc: null, marcasAb: null, pub: null, pos: null, ficha: null, hist: null }); }
+function reiniciarUI() { Object.assign(S.ui, { q: '', filtro: 'todos', filtroInd: null, dia: null, abierto: null, indSuc: null, marcasAb: null, pub: null, pos: null, ficha: null, hist: null, cmp: null }); }
 function reintentarErrores() {
   const ks = Object.keys(S.errs); if (!ks.length) return;
   ks.forEach(k => { const u = subs.get(k); if (u) { try { u(); } catch (_) { } subs.delete(k); } delete S.errs[k]; delete S.docs[k]; });
@@ -138,7 +138,9 @@ function pintarYa() {
   if (a && a.id && $('#app').contains(a)) foco = { id: a.id, s: a.selectionStart, e: a.selectionEnd };
   let html;
   try { html = vista(); } catch (e) { console.error(e); html = `<div class="acceso"><h1>Uy, algo falló</h1><p class="muted">${esc(e.message)}</p><button class="btn" data-a="recargar">Volver a abrir</button></div>`; }
+  const col0 = $('#app .cols'), xCols = col0 ? [col0.dataset.k, col0.scrollLeft] : null;
   $('#app').innerHTML = html;
+  const cols = $('#app .cols'); if (cols) cols.scrollLeft = xCols && xCols[0] === cols.dataset.k ? xCols[1] : cols.scrollWidth;
   if (foco) { const n = document.getElementById(foco.id); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(foco.s, foco.e); } catch (_) { } } }
 }
 let hoja = null;
@@ -723,25 +725,86 @@ function sucTotales(sc, avance) {
 }
 
 /* ============================ historial por mes ============================ */
+/* ---------- comparar los meses: columnas para tocar (Historial y Resumen) ---------- */
+const mayus = s => String(s).replace(/^./, q => q.toUpperCase());
+const mesCorto = m => mayus(MESES[+m.slice(5) - 1].slice(0, 3));
+const mesSolo = m => MESES[+m.slice(5) - 1];
+const mesSig = m => { const [y, n] = m.split('-').map(Number); return n === 12 ? (y + 1) + '-01' : y + '-' + String(n + 1).padStart(2, '0'); };
+// "en curso" solo mientras ese mes no terminó en el calendario
+const enCurso = (m, act) => m === act && m >= hoyISO().slice(0, 7);
+const indOk = i => !!i.dada || (i.obj > 0 && i.cub >= i.obj);
+// D: [{ m, t (valor), o (objetivo, 0 si no hay), lab, seg: [[color, valor]] }]
+function colsMes(D, sel, act, k, a) {
+  const mx = Math.max(...D.map(d => Math.max(d.t, d.o || 0)), 1);
+  return `<div class="cols" data-k="${esc(k)}">${D.map(d => `<button class="${d === sel ? 'on' : ''}" data-a="${a}" data-m="${d.m}" aria-pressed="${d === sel}" aria-label="${esc(mesNombre(d.m))}: ${esc(d.lab)}"><span class="cv num">${esc(d.lab)}</span><span class="cb">${d.o > 0 ? `<em style="bottom:${(d.o / mx * 100).toFixed(1)}%"></em>` : ''}<span class="pila${enCurso(d.m, act) ? ' cur' : ''}" style="height:${(d.t / mx * 100).toFixed(1)}%">${d.seg.filter(s => s[1] > 0).reverse().map(s => `<i class="${s[0]}" style="flex:${s[1]}"></i>`).join('')}</span></span><span class="cm">${mesCorto(d.m)}</span></button>`).join('')}</div>`;
+}
+const MET = [['ven', '💵 Ventas'], ['cob', '🥤 Coberturas'], ['pag', '💰 Premios']];
+const segMet = (act, a) => `<div class="seg">${MET.map(([k, t]) => `<button class="${act === k ? 'on' : ''}" data-a="${a}" data-k="${k}">${t}</button>`).join('')}</div>`;
+const contra = (ant, t, c) => ant ? dato('↔️ Contra ' + mesSolo(ant.m), t, c) : '';
+const mas = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmtN(Math.abs(n));
+const dif = (a, b) => b > 0 ? (a >= b ? '+' : '−') + pctV(Math.abs(a / b - 1)) : '–';
+const unSolo = (D, que) => D.length === 1 ? `<div class="small muted" style="margin-top:10px">📌 ${mayus(mesSolo(D[0].m))} es el primer mes guardado de ${que}. Cuando se publique ${mesSolo(mesSig(D[0].m))}, aparece al lado para comparar.</div>` : '';
+function compMeses(L, sup, act, path) {
+  const q = S.ui.cmp || (S.ui.cmp = { met: 'ven', quien: '', ind: '', mes: '' }), K = L.slice().sort((a, b) => a.id.localeCompare(b.id)).slice(-12);
+  const gente = new Map();   // supervisor y administración pueden mirar un vendedor en particular
+  if (sup) K.slice().reverse().forEach(x => { ((x.data.cob || {}).vendedores || []).forEach(v => gente.has(v.id) || gente.set(v.id, v.nombre)); ((x.data.ven || {}).filas || []).forEach(f => gente.has(f.vid) || gente.set(f.vid, f.nombre)); });
+  const vd = gente.has(q.quien) ? q.quien : '';
+  const F = K.map(x => {
+    const C = x.data.cob, V = x.data.ven, v = vd ? V && (V.filas || []).find(f => f.vid === vd) : V, c = vd ? C && (C.vendedores || []).find(w => w.id === vd) : C;
+    return { m: x.id, v, c, pv: v ? (sup && !vd ? v.sup && v.sup.total : v.total) : null, pc: c ? (sup && !vd ? c.premioSup : c.premio) : null };
+  });
+  const inds = []; if (!vd) F.slice().reverse().forEach(x => ((x.c && x.c.inds) || []).forEach(i => inds.includes(i.n) || inds.push(i.n)));
+  const ind = q.met === 'cob' && inds.includes(q.ind) ? q.ind : '', deInd = x => ((x.c && x.c.inds) || []).find(i => i.n === ind);
+  let D, pie;
+  if (q.met === 'ven') { D = F.filter(x => x.v && x.v.vendido > 0).map(x => ({ m: x.m, x, t: x.v.vendido, o: x.v.objetivo > 0 ? x.v.objetivo : 0, lab: plataC(x.v.vendido), seg: [['c2', x.v.vendido]] })); pie = '━ Objetivo del mes.'; }
+  else if (q.met === 'cob') {
+    D = ind ? F.filter(deInd).map(x => { const i = deInd(x); return { m: x.m, x, i, t: i.cub, o: i.obj, lab: fmtN(i.cub), seg: [['c1', i.cub]] }; }) : F.filter(x => x.c).map(x => ({ m: x.m, x, t: x.c.cumplidos, o: x.c.totalInd, lab: x.c.cumplidos + '/' + x.c.totalInd, seg: [['c1', x.c.cumplidos]] }));
+    pie = ind ? '━ Objetivo de clientes.' : '━ Total de indicadores.';
+  } else { D = F.filter(x => x.pv != null && x.pc != null).map(x => ({ m: x.m, x, t: x.pv + x.pc, o: 0, lab: plataC(x.pv + x.pc), seg: [['c1', x.pc], ['c2', x.pv]] })); pie = ''; }
+  let h = `<div class="card"><h2 style="margin:0">📊 Comparar los meses</h2>${segMet(q.met, 'cmpMet')}`;
+  if (sup && gente.size) h += `<select class="tx chs" data-cmp="quien" id="cmpq" aria-label="De quién">${[['', '🏢 Toda la sucursal']].concat([...gente].map(([id, n]) => [id, '🧑‍💼 ' + titulo(n)]).sort((a, b) => a[1].localeCompare(b[1]))).map(([id, n]) => `<option value="${esc(id)}" ${id === vd ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  if (q.met === 'cob' && inds.length) h += `<select class="tx chs" data-cmp="ind" id="cmpi" aria-label="Qué indicador"><option value="">✅ Indicadores cumplidos</option>${inds.slice().sort((a, b) => a.localeCompare(b)).map(n => `<option value="${esc(n)}" ${n === ind ? 'selected' : ''}>${iconoInd(n)} ${esc(n)}</option>`).join('')}</select>`;
+  const que = q.met === 'ven' ? 'ventas' : q.met === 'cob' ? 'coberturas' : 'premios';
+  if (!D.length) return h + `<div class="small muted" style="margin:14px 2px 4px">Todavía no hay meses guardados de ${que}${vd ? ' de este vendedor' : ''}.</div></div>`;
+  const sel = D.find(d => d.m === q.mes) || D[D.length - 1], ant = D[D.indexOf(sel) - 1], cur = enCurso(sel.m, act);
+  if (q.met === 'pag') h += `<div class="leg"><span><i class="c1"></i>Coberturas</span><span><i class="c2"></i>Ventas</span></div>`;
+  h += colsMes(D, sel, act, path + q.met + vd + ind, 'cmpMes') + `<div class="small muted" style="margin:2px 0 10px">${pie}${D.length > 1 ? ' 👆 Tocá una columna.' : ''}</div>
+    <div class="det2"><b>${esc(mayus(mesNombre(sel.m)))}</b>${cur ? ' <span class="pill inf">en curso</span>' : ''}<div class="dts sb" style="margin-top:8px">`;
+  if (q.met === 'ven') h += dato('🛒 Vendido', plata(sel.t)) + dato('🎯 Objetivo', sel.o ? plata(sel.o) : 'Sin dato') + dato('📈 Avance', sel.o ? pctV(sel.t / sel.o) : '–', sel.o && sel.t >= sel.o ? 'ok' : '') + contra(ant, ant && dif(sel.t, ant.t), ant && (sel.t >= ant.t ? 'ok' : cur ? '' : 'mal'));
+  else if (q.met === 'pag') h += dato('🥤 Coberturas', plata(sel.x.pc)) + dato('💵 Ventas', plata(sel.x.pv)) + dato(cur ? '💰 Va cobrando' : '💰 Cobró', plata(sel.t), 'ok') + contra(ant, ant && (sel.t >= ant.t ? '+' : '−') + plata(Math.abs(sel.t - ant.t)), ant && (sel.t >= ant.t ? 'ok' : cur ? '' : 'mal'));
+  else if (ind) h += dato('👥 Clientes', fmtN(sel.t)) + dato('🎯 Objetivo', fmtN(sel.o)) + dato(indOk(sel.i) ? '✅ Cumplido' : '❌ Faltaron', indOk(sel.i) ? (sel.i.dada ? 'Dado por cumplido' : 'Sí') : fmtN(sel.o - sel.t), indOk(sel.i) ? 'ok' : 'mal') + contra(ant, ant && mas(sel.t - ant.t), ant && (sel.t >= ant.t ? 'ok' : cur ? '' : 'mal'));
+  else h += dato('✅ Cumplidos', sel.x.c.cumplidos + ' de ' + sel.x.c.totalInd) + contra(ant, ant && mas(sel.t - ant.t), ant && (sel.t >= ant.t ? 'ok' : cur ? '' : 'mal'));
+  h += `</div>`;
+  if (q.met === 'cob' && !ind && !vd && ant && sel.x.c.inds && ant.x.c.inds) {   // qué indicadores cambiaron de un mes al otro
+    const A = new Map(ant.x.c.inds.map(i => [i.n, i])), sube = sel.x.c.inds.filter(i => indOk(i) && A.has(i.n) && !indOk(A.get(i.n))), baja = sel.x.c.inds.filter(i => !indOk(i) && A.has(i.n) && indOk(A.get(i.n)));
+    const ls = l => l.map(i => `<div style="padding:2px 0 2px 6px">${iconoInd(i.n)} ${esc(i.n)}</div>`).join('');
+    if (sube.length) h += `<div class="small" style="margin-top:10px"><b style="color:var(--ok)">⬆️ Cumple y en ${mesSolo(ant.m)} no:</b>${ls(sube)}</div>`;
+    if (baja.length && !cur) h += `<div class="small" style="margin-top:10px"><b style="color:var(--mal)">⬇️ En ${mesSolo(ant.m)} cumplía y ahora no:</b>${ls(baja)}</div>`;
+    if (!sube.length && !baja.length && !cur) h += `<div class="small muted" style="margin-top:8px">Se cumplieron los mismos indicadores que en ${mesSolo(ant.m)}.</div>`;
+  }
+  if (cur && ant) h += `<div class="small muted" style="margin-top:8px">⏳ ${mayus(mesSolo(sel.m))} todavía no terminó: la comparación se completa al cierre.</div>`;
+  return h + `</div>${unSolo(D, que)}</div>`;
+}
+
 function historial(path, sup) {
   const L = verCol(path); if (L === undefined) return cargando('Buscando los meses anteriores…');
   if (S.errs['col:' + path]) return `<div class="card">${vacio('🔒', 'No se pudo abrir el historial', esc(msgErr({ code: S.errs['col:' + path] })))}</div>`;
   if (!L.length) return `<div class="card">${vacio('🗓️', 'Todavía no hay meses guardados', 'Se guardan solos cada vez que se publica un avance.')}</div>`;
   const act = [(S.docs['publico/avance'] || {}).mes || '', (S.docs['publico/ventas'] || {}).mes || ''].sort().pop();
-  let h = `<div class="tip">👆 Tocá un mes para ver el detalle.</div>`;
+  let h = compMeses(L, sup, act, path) + `<h3>🗓️ Mes por mes</h3><div class="tip">👆 Tocá un mes para ver el detalle.</div>`;
   L.slice().sort((a, b) => b.id.localeCompare(a.id)).forEach(x => {
     const m = x.id, c = x.data.cob, v = x.data.ven, ab = S.ui.hist === m, cobra = c && (sup ? c.premioSup : c.premio), vt = v && (sup ? v.sup && v.sup.total : v.total);
-    h += `<div class="card"><div class="row" data-a="hist" data-m="${esc(m)}" style="cursor:pointer"><div class="sp"><b style="font-size:16px">🗓️ ${esc(mesNombre(m).replace(/^./, q => q.toUpperCase()))}</b>${m === act ? ' <span class="pill inf">en curso</span>' : ''}
+    h += `<div class="card"><div class="row" data-a="hist" data-m="${esc(m)}" style="cursor:pointer"><div class="sp"><b style="font-size:16px">🗓️ ${esc(mesNombre(m).replace(/^./, q => q.toUpperCase()))}</b>${enCurso(m, act) ? ' <span class="pill inf">en curso</span>' : ''}
       <div class="hl">${v ? `<span>💵 Ventas: ${v.objetivo > 0 ? `<b>${pctV(v.vendido / v.objetivo)}</b> del objetivo` : `<b>${plataM(v.vendido)}</b>`}</span>` : `<span class="muted">💵 Ventas: sin datos</span>`}${c ? `<span>🥤 Coberturas: <b>${c.cumplidos} de ${c.totalInd}</b></span>` : `<span class="muted">🥤 Coberturas: sin datos</span>`}</div></div>
-      <div style="text-align:right">${c && vt != null ? `<div class="small muted">${m === act ? 'va cobrando' : 'cobró'}</div><b class="num" style="color:var(--ok)">${plata(cobra + vt)}</b>` : ''}</div><span class="chev">${ab ? '▾' : '›'}</span></div>`;
+      <div style="text-align:right">${c && vt != null ? `<div class="small muted">${enCurso(m, act) ? 'va cobrando' : 'cobró'}</div><b class="num" style="color:var(--ok)">${plata(cobra + vt)}</b>` : ''}</div><span class="chev">${ab ? '▾' : '›'}</span></div>`;
     if (ab) {
       if (v) {
-        h += `<div class="sec-t">💵 Ventas${v.pos != null ? ` · ${v.pos + 1}º de ${v.de}` : ''}</div><div class="dts sb">${dato('🎯 Objetivo', v.objetivo > 0 ? plata(v.objetivo) : 'Sin dato')}${dato('🛒 Vendido', plata(v.vendido))}${dato('📈 Avance', v.objetivo > 0 ? pctV(v.vendido / v.objetivo) : '–')}${dato(sup ? '💰 Supervisor' : m === act ? '💰 Va cobrando' : '💰 Cobró', vt != null ? plata(vt) : 'No quedó guardado', vt != null ? 'ok' : '')}</div>`;
-        if (v.filas) h += `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Vendido</th><th class="r">Avance</th><th class="r">${m === act ? 'Va cobrando' : 'Cobró'}</th></tr>${v.filas.map(f => `<tr><td>${puesto(f.pos)} ${esc(titulo(f.nombre))}</td><td class="r num">${plata(f.vendido)}</td><td class="r num">${f.objetivo > 0 ? pctV(f.vendido / f.objetivo) : '–'}</td><td class="r num">${f.total != null ? plata(f.total) : '–'}</td></tr>`).join('')}</table>`;
+        h += `<div class="sec-t">💵 Ventas${v.pos != null ? ` · ${v.pos + 1}º de ${v.de}` : ''}</div><div class="dts sb">${dato('🎯 Objetivo', v.objetivo > 0 ? plata(v.objetivo) : 'Sin dato')}${dato('🛒 Vendido', plata(v.vendido))}${dato('📈 Avance', v.objetivo > 0 ? pctV(v.vendido / v.objetivo) : '–')}${dato(sup ? '💰 Supervisor' : enCurso(m, act) ? '💰 Va cobrando' : '💰 Cobró', vt != null ? plata(vt) : 'No quedó guardado', vt != null ? 'ok' : '')}</div>`;
+        if (v.filas) h += `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Vendido</th><th class="r">Avance</th><th class="r">${enCurso(m, act) ? 'Va cobrando' : 'Cobró'}</th></tr>${v.filas.map(f => `<tr><td>${puesto(f.pos)} ${esc(titulo(f.nombre))}</td><td class="r num">${plata(f.vendido)}</td><td class="r num">${f.objetivo > 0 ? pctV(f.vendido / f.objetivo) : '–'}</td><td class="r num">${f.total != null ? plata(f.total) : '–'}</td></tr>`).join('')}</table>`;
       }
       if (c) {
-        h += `<div class="sec-t">🥤 Coberturas · al ${fDM(c.fecha)}</div><div class="dts sb">${dato('✅ Cumplidos', c.cumplidos + ' de ' + c.totalInd)}${dato(sup ? '💰 Supervisor' : m === act ? '💰 Va cobrando' : '💰 Cobró', plata(cobra), 'ok')}</div>`;
-        if (c.vendedores) h += `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Cumplidos</th><th class="r">${m === act ? 'Va cobrando' : 'Cobró'}</th></tr>${c.vendedores.map(q => `<tr><td>${esc(titulo(q.nombre))}</td><td class="r num">${q.cumplidos} de ${q.totalInd}</td><td class="r num">${plata(q.premio)}</td></tr>`).join('')}</table>`;
+        h += `<div class="sec-t">🥤 Coberturas · al ${fDM(c.fecha)}</div><div class="dts sb">${dato('✅ Cumplidos', c.cumplidos + ' de ' + c.totalInd)}${dato(sup ? '💰 Supervisor' : enCurso(m, act) ? '💰 Va cobrando' : '💰 Cobró', plata(cobra), 'ok')}</div>`;
+        if (c.vendedores) h += `<table class="tb vt" style="margin-top:8px"><tr><th>Vendedor</th><th class="r">Cumplidos</th><th class="r">${enCurso(m, act) ? 'Va cobrando' : 'Cobró'}</th></tr>${c.vendedores.map(q => `<tr><td>${esc(titulo(q.nombre))}</td><td class="r num">${q.cumplidos} de ${q.totalInd}</td><td class="r num">${plata(q.premio)}</td></tr>`).join('')}</table>`;
         h += `<table class="tb vt" style="margin-top:8px"><tr><th>Indicador</th><th class="r">Tuvo</th><th class="r">Objetivo</th><th class="r"></th></tr>${c.inds.map(i => { const ok = i.dada || (i.obj > 0 && i.cub >= i.obj); return `<tr><td>${iconoInd(i.n)} ${esc(i.n)}</td><td class="r num">${fmtN(i.cub)}</td><td class="r num">${fmtN(i.obj)}</td><td class="r"><span class="fv ${ok ? 'ok' : 'mal'}">${ok ? '✓' : '−' + fmtN(i.obj - i.cub)}</span></td></tr>`; }).join('')}</table>`;
       }
     }
@@ -917,18 +980,37 @@ function resPagos(X, emp, P, avance) {
   return h + `<div class="small muted" style="margin-top:8px">Es lo que van cobrando con lo publicado hasta hoy.${emp ? ' El supervisor de Villa Ángela también cobra lo de la Zona Nueva.' : ''}</div></div>`;
 }
 function resMeses(L, X, emp) {
-  const r = R(), H = X.map(x => ({ x, l: verCol('histSuc/' + x.id + '/m') })); if (H.some(q => q.l === undefined)) return `<div class="card">${cargando('Buscando los meses…')}</div>`;
-  const ms = [...new Set(H.flatMap(q => q.l.filter(d => d.data.ven && d.data.ven.vendido > 0).map(d => d.id)))].sort().slice(-12); if (!ms.length) return '';
-  const act = (S.docs['publico/ventas'] || {}).mes, D = ms.map(m => { const p = H.map(q => { const d = q.l.find(z => z.id === m); return { x: q.x, v: d && d.data.ven, c: d && d.data.cob }; }); const con = p.filter(q => q.v && q.v.objetivo > 0); return { m, p, t: p.reduce((a, q) => a + (q.v ? q.v.vendido : 0), 0), o: con.reduce((a, q) => a + q.v.objetivo, 0), vo: con.reduce((a, q) => a + q.v.vendido, 0) }; });
-  const mx = Math.max(...D.map(d => Math.max(d.t, d.o))), sel = D.find(d => d.m === r.mes) || D[D.length - 1], ant = D[D.indexOf(sel) - 1], corto = m => MESES[+m.slice(5) - 1].slice(0, 3);
-  let h = `<div class="card"><h2 style="margin:0 0 4px">📈 Ventas mes a mes</h2>${emp ? `<div class="leg">${L.map(x => `<span><i class="${x.col}"></i>${esc(x.n)}</span>`).join('')}</div>` : ''}
-    <div class="cols">${D.map(d => `<button class="${d === sel ? 'on' : ''}" data-a="resMes" data-m="${d.m}" title="${esc(mesNombre(d.m))}: ${plata(d.t)}"><span class="cv num">${plataC(d.t)}</span><span class="cb">${d.o > 0 ? `<em style="bottom:${(d.o / mx * 100).toFixed(1)}%"></em>` : ''}<span class="pila" style="height:${(d.t / mx * 100).toFixed(1)}%">${d.p.filter(q => q.v && q.v.vendido > 0).reverse().map(q => `<i class="${q.x.col}" style="flex:${q.v.vendido}"></i>`).join('')}</span></span><span class="cm">${corto(d.m)}</span></button>`).join('')}</div>
-    <div class="small muted" style="margin:2px 0 10px">━ Objetivo del mes. 👆 Tocá una columna.</div>
-    <div class="det2"><b>${esc(mesNombre(sel.m).replace(/^./, q => q.toUpperCase()))}</b>${sel.m === act ? ' <span class="pill inf">en curso</span>' : ''}
-      <div class="dts sb" style="margin-top:8px">${dato('🛒 Vendido', plata(sel.t))}${dato('🎯 Objetivo', sel.o > 0 ? plata(sel.o) : 'Sin dato')}${dato('📈 Avance', sel.o > 0 ? pctV(sel.vo / sel.o) : '–')}${ant ? dato('↔️ Contra ' + mesNombre(ant.m).split(' ')[0], (sel.t >= ant.t ? '+' : '') + pctV(sel.t / ant.t - 1), sel.t >= ant.t ? 'ok' : 'mal') : ''}</div>
-      ${emp || sel.p.some(q => q.c) ? `<table class="tb vt" style="margin-top:8px"><tr><th>${emp ? 'Sucursal' : ''}</th><th class="r">💵 Vendido</th><th class="r">Avance</th><th class="r">🥤 Cob.</th></tr>${sel.p.filter(q => q.v || q.c).map(q => `<tr><td>${esc(q.x.n)}</td><td class="r num">${q.v ? plataC(q.v.vendido) : '–'}</td><td class="r num">${q.v && q.v.objetivo > 0 ? pctV(q.v.vendido / q.v.objetivo) : '–'}</td><td class="r num">${q.c ? q.c.cumplidos + '/' + q.c.totalInd : '–'}</td></tr>`).join('')}</table>` : ''}
-      ${sel.p.some(q => q.v && !(q.v.objetivo > 0)) ? `<div class="small muted" style="margin-top:6px">${esc(sel.p.filter(q => q.v && !(q.v.objetivo > 0)).map(q => q.x.n).join(', '))} no tenía objetivo ese mes: su venta está en lo vendido, pero no en el avance.</div>` : ''}</div>`;
-  return h + `</div>`;
+  const r = R(), met = r.mm || 'ven', H = X.map(x => ({ x, l: verCol('histSuc/' + x.id + '/m') })); if (H.some(q => q.l === undefined)) return `<div class="card">${cargando('Buscando los meses…')}</div>`;
+  const ms = [...new Set(H.flatMap(q => q.l.map(d => d.id)))].sort().slice(-12); if (!ms.length) return '';
+  const suma = (l, f) => l.reduce((a, q) => a + (Number(f(q)) || 0), 0), act = [(S.docs['publico/avance'] || {}).mes || '', (S.docs['publico/ventas'] || {}).mes || ''].sort().pop();
+  const B = ms.map(m => ({ m, p: H.map(q => { const d = q.l.find(z => z.id === m), v = d && d.data.ven, c = d && d.data.cob, hay = v && c && v.sup && v.sup.total != null && (v.filas || []).every(f => f.total != null);
+    return { x: q.x, v, c, ps: hay ? c.premioSup + v.sup.total : null, pv: hay ? suma(c.vendedores || [], w => w.premio) + suma(v.filas || [], f => f.total) : null }; }) }));
+  let D;
+  if (met === 'ven') D = B.filter(d => d.p.some(q => q.v && q.v.vendido > 0)).map(d => { const con = d.p.filter(q => q.v && q.v.objetivo > 0), t = suma(d.p, q => q.v && q.v.vendido); return { ...d, t, o: suma(con, q => q.v.objetivo), vo: suma(con, q => q.v.vendido), lab: plataC(t), seg: d.p.map(q => [q.x.col, (q.v && q.v.vendido) || 0]) }; });
+  else if (met === 'cob') D = B.filter(d => d.p.some(q => q.c)).map(d => { const t = suma(d.p, q => q.c && q.c.cumplidos), o = suma(d.p, q => q.c && q.c.totalInd); return { ...d, t, o, lab: t + '/' + o, seg: d.p.map(q => [q.x.col, (q.c && q.c.cumplidos) || 0]) }; });
+  else D = B.filter(d => d.p.some(q => q.ps != null) && d.p.every(q => q.ps != null || (!q.v && !q.c))).map(d => { const t = suma(d.p, q => q.ps) + suma(d.p, q => q.pv); return { ...d, t, o: 0, lab: plataC(t), seg: d.p.map(q => [q.x.col, (q.ps || 0) + (q.pv || 0)]) }; });
+  const que = met === 'ven' ? 'ventas' : met === 'cob' ? 'coberturas' : 'premios';
+  let h = `<div class="card"><h2 style="margin:0">📈 Mes a mes</h2>${segMet(met, 'resMm')}`;
+  if (!D.length) return h + `<div class="small muted" style="margin:14px 2px 4px">Todavía no hay meses guardados de ${que}.</div></div>`;
+  const sel = D.find(d => d.m === r.mes) || D[D.length - 1], ant = D[D.indexOf(sel) - 1], cur = enCurso(sel.m, act), up = ant && sel.t >= ant.t ? 'ok' : cur ? '' : 'mal';
+  h += `${emp ? `<div class="leg">${L.map(x => `<span><i class="${x.col}"></i>${esc(x.n)}</span>`).join('')}</div>` : ''}${colsMes(D, sel, act, 'res' + r.suc + met, 'resMes')}
+    <div class="small muted" style="margin:2px 0 10px">${met === 'ven' ? '━ Objetivo del mes. ' : met === 'cob' ? '━ Total de indicadores. ' : ''}${D.length > 1 ? '👆 Tocá una columna.' : ''}</div>
+    <div class="det2"><b>${esc(mayus(mesNombre(sel.m)))}</b>${cur ? ' <span class="pill inf">en curso</span>' : ''}<div class="dts sb" style="margin-top:8px">`;
+  const fila = (q, a) => `<tr><td>${esc(q.x.n)}</td>${a.map(t => `<td class="r num">${t}</td>`).join('')}</tr>`, tabla = (c, f) => `<table class="tb vt" style="margin-top:8px"><tr><th>Sucursal</th>${c.map(t => `<th class="r">${t}</th>`).join('')}</tr>${f}</table>`, P = sel.p.filter(q => q.v || q.c);
+  const deAnt = q => ant && ant.p.find(z => z.x === q.x), col = ant ? ['Contra ' + mesSolo(ant.m).slice(0, 3)] : [];
+  if (met === 'ven') {
+    h += dato('🛒 Vendido', plata(sel.t)) + dato('🎯 Objetivo', sel.o > 0 ? plata(sel.o) : 'Sin dato') + dato('📈 Avance', sel.o > 0 ? pctV(sel.vo / sel.o) : '–') + contra(ant, ant && dif(sel.t, ant.t), up) + `</div>`;
+    if (emp) h += tabla(['Vendido', 'Avance'].concat(col), P.filter(q => q.v).map(q => { const z = deAnt(q); return fila(q, [plataC(q.v.vendido), q.v.objetivo > 0 ? pctV(q.v.vendido / q.v.objetivo) : '–'].concat(ant ? [z && z.v ? dif(q.v.vendido, z.v.vendido) : '–'] : [])); }).join(''));
+    const sin = sel.p.filter(q => q.v && !(q.v.objetivo > 0)).map(q => q.x.n); if (sin.length) h += `<div class="small muted" style="margin-top:6px">${esc(sin.join(', '))} no tenía objetivo ese mes: su venta está en lo vendido, pero no en el avance.</div>`;
+  } else if (met === 'cob') {
+    h += dato('✅ Cumplidos', sel.t + ' de ' + sel.o) + contra(ant, ant && mas(sel.t - ant.t), up) + `</div>`;
+    if (emp) h += tabla(['Cumplidos'].concat(col), P.filter(q => q.c).map(q => { const z = deAnt(q); return fila(q, [q.c.cumplidos + ' de ' + q.c.totalInd].concat(ant ? [z && z.c ? mas(q.c.cumplidos - z.c.cumplidos) : '–'] : [])); }).join(''));
+  } else {
+    h += dato('🧑‍💼 Vendedores', plata(suma(sel.p, q => q.pv))) + dato(emp ? '👔 Supervisores' : '👔 Supervisor', plata(suma(sel.p, q => q.ps))) + dato('💰 Total', plata(sel.t), 'ok') + contra(ant, ant && (sel.t >= ant.t ? '+' : '−') + plata(Math.abs(sel.t - ant.t))) + `</div>`;
+    if (emp) h += tabla(['Vendedores', 'Supervisor'], P.filter(q => q.ps != null).map(q => `<tr><td>${esc(q.x.n)}<div class="small muted num">Total ${plata(q.pv + q.ps)}</div></td><td class="r num">${plata(q.pv)}</td><td class="r num">${plata(q.ps)}</td></tr>`).join(''));
+  }
+  if (cur && ant) h += `<div class="small muted" style="margin-top:8px">⏳ ${mayus(mesSolo(sel.m))} todavía no terminó: la comparación se completa al cierre.</div>`;
+  return h + `</div>${unSolo(D, que)}</div>`;
 }
 function resActividad(X, avance) {
   const k = 'act', hoy = hoyISO(); let h = `<div class="card"><div class="row" data-a="resOp" data-k="${k}" style="cursor:pointer"><h2 class="sp" style="margin:0">👣 Qué marcaron hoy en la app</h2>${flecha(k)}</div>`;
@@ -1209,6 +1291,9 @@ const ACC = {
   resVm: d => { R().vm = d.k; pintar(); },
   resEst: d => { R().est = d.e; R().op.ctodos = false; pintar(); },
   resMes: d => { R().mes = d.m; pintar(); },
+  resMm: d => { R().mm = d.k; pintar(); },
+  cmpMet: d => { S.ui.cmp.met = d.k; pintar(); },
+  cmpMes: d => { S.ui.cmp.mes = d.m; pintar(); },
   resVend: d => apilar({ tipo: 'vend', id: d.v, modo: 'lectura', area: 'ven', tab: 'mv' }),
   pos: d => { S.ui.pos = S.ui.pos === d.k ? null : d.k; pintar(); },
   ficha: d => { S.ui.ficha = S.ui.ficha === d.v ? null : d.v; pintar(); },
@@ -1370,6 +1455,7 @@ function eventos() {
   document.addEventListener('change', e => {
     const el = e.target;
     if (el.dataset.file === 'pub' && el.files && el.files[0]) { const fs = [...el.files]; el.value = ''; leerArchivosPub(fs); }
+    if (el.dataset.cmp && S.ui.cmp) { S.ui.cmp[el.dataset.cmp] = el.value; el.blur(); pintar(); }
     if (el.dataset.enl && S.ui.pub) { S.ui.pub.enl = Object.assign({}, S.docs['admin/enlaces'], S.ui.pub.enl, { [el.dataset.enl]: el.value }); pintar(); }
     if (el.dataset.fs && S.form) { const l = new Set(S.form.sucursales || []); el.checked ? l.add(el.dataset.fs) : l.delete(el.dataset.fs); S.form.sucursales = [...l]; }
     if (el.dataset.f && S.form) {
